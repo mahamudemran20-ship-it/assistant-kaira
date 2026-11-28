@@ -88,7 +88,7 @@ body.kon h1{color:#ffc0dc;text-shadow:0 1px 8px rgba(0,0,0,.7)}
 <div id="kaira"><canvas id="kbg" width="220" height="195"></canvas><canvas id="kc" width="878" height="780"></canvas></div>
 <header><h1>KAIRA</h1><div><button class="sm" id="lang">বাংলা</button> <button class="sm" id="tgl">Wake: ON</button></div></header>
 <div class="greet" id="greet"></div><div class="st" id="st"></div>
-<div class="tabs"><button class="on" data-p="talk">Talk</button><button data-p="biz">Business</button><button data-p="ppl">Contacts</button><button data-p="tasks">Tasks</button><button data-p="mem">Memory</button><button data-p="nts">Notes</button><button data-p="more">More</button><button data-p="adm" id="admTab" style="display:none">Admin</button></div>
+<div class="tabs"><button class="on" data-p="talk">Talk</button><button data-p="biz">Business</button><button data-p="ppl">Contacts</button><button data-p="tasks">Tasks</button><button data-p="mem">Memory</button><button data-p="nts">Notes</button><button data-p="docs">Docs</button><button data-p="more">More</button><button data-p="adm" id="admTab" style="display:none">Admin</button></div>
 
 <div class="pane on" id="talk">
 <div class="stage" id="stage"><svg class="av" viewBox="0 0 200 250">
@@ -105,7 +105,7 @@ body.kon h1{color:#ffc0dc;text-shadow:0 1px 8px rgba(0,0,0,.7)}
 <ellipse cx="66" cy="136" rx="8" ry="4" fill="#ff9d8a" opacity=".55"/><ellipse cx="134" cy="136" rx="8" ry="4" fill="#ff9d8a" opacity=".55"/>
 <ellipse class="mo" cx="100" cy="147" rx="6" ry="2" fill="#c4545c"/></g></svg><div class="chip" id="mood">Calm</div></div>
 <div id="log"></div>
-<div class="bar"><input id="tx" autocomplete="off"><button class="send" id="go">➤</button><button class="mic" id="mic">🎤</button></div>
+<div class="bar"><input id="tx" autocomplete="off"><button class="send" id="rep" title="আবার শোনান">🔊</button><button class="send" id="go">➤</button><button class="mic" id="mic">🎤</button></div>
 </div>
 
 <div class="pane" id="biz"><div class="pad">
@@ -131,6 +131,12 @@ body.kon h1{color:#ffc0dc;text-shadow:0 1px 8px rgba(0,0,0,.7)}
 <div class="pane" id="nts"><div class="pad">
 <div class="row"><input id="nkx" placeholder="নোট লিখুন…" autocomplete="off"><button class="send" id="nka">＋</button></div>
 <div id="lsN"></div></div></div>
+
+<div class="pane" id="docs"><div class="pad">
+<div class="note">PDF, ছবি বা লেখার ফাইল এখানে জমা রাখুন। কাইরা পড়ে মনে রাখবে, আর আপনি জিজ্ঞেস করলে ডকুমেন্ট দেখে উত্তর দেবে। পাসওয়ার্ড, OTP বা ব্যাংকের গোপন তথ্যের ডকুমেন্ট দেবেন না।</div>
+<div class="row"><input id="dcF" type="file" multiple accept=".pdf,.txt,.md,.csv,image/*"></div>
+<div class="note" id="dcSt"></div>
+<div id="dcL"></div></div></div>
 
 <div class="pane" id="more"><div class="pad">
 <div id="aiBox" style="display:none"><h3>AI সেটিংস</h3><div class="note" id="aiSt"></div>
@@ -289,7 +295,9 @@ function mood(cls, label, ms) {
   clearTimeout(moodTimer);
   if (ms) moodTimer = setTimeout(() => mood('', L('শান্ত', 'Calm')), ms);
 }
+let lastA = '';
 function addMsg(who, text, action) {
+  if (who === 'a' && text && text !== '…') lastA = text;
   const m = el('div', { className: 'm ' + who, textContent: text });
   if (action) m.append(document.createElement('br'), el('a', { className: 'act', href: action.href, target: '_blank', rel: 'noopener', textContent: action.label }));
   const log = $('log'); log.append(m); log.scrollTop = log.scrollHeight;
@@ -601,6 +609,7 @@ function aiOr(t, miss) {
     streamEnded = true; speechIdle();
     const i = acc.indexOf(MK);
     if (i >= 0) { try { applyActions(JSON.parse(acc.slice(i + MK.length).trim())); } catch (e) {} }
+    lastA = vis;
     chat.push({ role: 'user', content: t }, { role: 'assistant', content: vis.slice(0, 600) });
   });
 }
@@ -608,9 +617,9 @@ const sum = a => a.reduce((s, x) => s + x.amt, 0);
 
 /* ---------- rendering ---------- */
 const TXT = {
-  bn: { tabs: ['কথা', 'ব্যবসা', 'কন্টাক্ট', 'কাজ', 'মেমোরি', 'নোট', 'আরও', 'অ্যাডমিন'], lS: 'মোট বিক্রি', lE: 'মোট খরচ', lP: 'লাভ', lC: 'কাস্টমার', hS: 'বিক্রি', hE: 'খরচ', hC: 'কাস্টমার',
+  bn: { tabs: ['কথা', 'ব্যবসা', 'কন্টাক্ট', 'কাজ', 'মেমোরি', 'নোট', 'ডকুমেন্ট', 'আরও', 'অ্যাডমিন'], lS: 'মোট বিক্রি', lE: 'মোট খরচ', lP: 'লাভ', lC: 'কাস্টমার', hS: 'বিক্রি', hE: 'খরচ', hC: 'কাস্টমার',
     ph: { tx: 'লিখুন বা মাইক চাপুন...', bn: 'বিবরণ', ba: 'টাকা', cn: 'নাম', cd: 'বিবরণ/বাকি', pn: 'নাম' }, opt: ['বিক্রি', 'খরচ'], other: 'English' },
-  en: { tabs: ['Talk', 'Business', 'Contacts', 'Tasks', 'Memory', 'Notes', 'More', 'Admin'], lS: 'Total sales', lE: 'Total expenses', lP: 'Profit', lC: 'Customers', hS: 'Sales', hE: 'Expenses', hC: 'Customers',
+  en: { tabs: ['Talk', 'Business', 'Contacts', 'Tasks', 'Memory', 'Notes', 'Docs', 'More', 'Admin'], lS: 'Total sales', lE: 'Total expenses', lP: 'Profit', lC: 'Customers', hS: 'Sales', hE: 'Expenses', hC: 'Customers',
     ph: { tx: 'Type or tap the mic...', bn: 'Details', ba: 'Amount', cn: 'Name', cd: 'Note / due', pn: 'Name' }, opt: ['Sale', 'Expense'], other: 'বাংলা' }
 };
 function renderStatic() {
@@ -1018,6 +1027,78 @@ function speakPart(text) {
 document.addEventListener('pointerdown', () => {
   try { aud.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA='; aud.play().catch(() => {}); } catch (e) {}
 }, { once: true });
+
+/* ---------- ডকুমেন্ট ভান্ডার ---------- */
+const DOC_MAX = 8 * 1024 * 1024;
+function uidOf() { try { return JSON.parse(atob(sess.access_token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub; } catch (e) { return null; } }
+function b64(buf) { let s2 = ''; const u = new Uint8Array(buf); for (let i = 0; i < u.length; i += 0x8000) s2 += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s2); }
+async function docUpload(file) {
+  if (file.size > DOC_MAX) throw new Error('ফাইল ৮ MB-এর বেশি');
+  const uid = uidOf(); if (!uid) throw new Error('আগে লগইন করুন');
+  const buf = await file.arrayBuffer();
+  const mime = file.type || (/\.pdf$/i.test(file.name) ? 'application/pdf' : 'text/plain');
+  let summary = '', content = '';
+  if (/^text\//.test(mime) || /\.(txt|md|csv)$/i.test(file.name)) {
+    content = new TextDecoder().decode(buf).slice(0, 60000); summary = content.slice(0, 160).replace(/\s+/g, ' ');
+  } else {
+    const r = await callFn({ extract: { mime, data: b64(buf), name: file.name } });
+    if (!r.ok) throw new Error(r.j.error || ('পড়া যায়নি (কোড ' + r.status + ')'));
+    summary = r.j.summary || ''; content = r.j.content || '';
+  }
+  const path = uid + '/' + Date.now() + '-' + file.name.replace(/[^\w.\-]+/g, '_');
+  const up = await sbReq('/storage/v1/object/docs/' + path, { method: 'POST', headers: { 'Content-Type': mime }, body: file });
+  if (!up.ok) throw new Error(up.status === 404 || up.status === 400 ? 'সংরক্ষণের জায়গা তৈরি হয়নি, setup.sql চালান' : 'ফাইল সংরক্ষণ হয়নি (' + up.status + ')');
+  const ins = await sbReq('/rest/v1/docs', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ name: file.name, mime, size: file.size, path, summary, content }) });
+  if (!ins.ok) { sbReq('/storage/v1/object/docs/' + path, { method: 'DELETE' }); throw new Error('তালিকায় যোগ হয়নি (' + ins.status + '), setup.sql চালিয়েছেন?'); }
+}
+async function docOpen(d) {
+  const r = await sbReq('/storage/v1/object/sign/docs/' + d.path, { method: 'POST', body: JSON.stringify({ expiresIn: 300 }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.signedURL) return mood('concern', 'খোলা যায়নি', 2500);
+  const url = SB.url + '/storage/v1' + j.signedURL;
+  if (!window.open(url, '_blank')) location.href = url;
+}
+async function docDel(d) {
+  if (!confirm(d.name + ' মুছে ফেলবেন?')) return;
+  await sbReq('/rest/v1/docs?id=eq.' + d.id, { method: 'DELETE' });
+  await sbReq('/storage/v1/object/docs/' + d.path, { method: 'DELETE' });
+  docList();
+}
+async function docList() {
+  const box = $('dcL'); if (!sess) { box.replaceChildren(); return; }
+  const r = await sbReq('/rest/v1/docs?select=id,name,mime,size,path,summary,created_at&order=created_at.desc');
+  if (!r.ok) { box.replaceChildren(el('p', { className: 'em', textContent: r.status === 404 ? 'ডকুমেন্টের টেবিল তৈরি হয়নি। Supabase SQL Editor-এ setup.sql চালান।' : 'তালিকা আনা যায়নি (কোড ' + r.status + ')' })); return; }
+  const ds = await r.json();
+  box.replaceChildren(...(ds.length ? ds.map(d => el('div', {}, [
+    el('div', { className: 'li' }, [
+      el('span', { textContent: d.name + ' · ' + Math.max(1, Math.round(d.size / 1024)) + ' KB' }),
+      el('button', { textContent: 'খুলুন', onclick: () => docOpen(d) }),
+      el('button', { textContent: 'মুছুন', onclick: () => docDel(d) })]),
+    d.summary ? el('div', { className: 'note', textContent: d.summary }) : ' ',
+  ])) : [el('p', { className: 'em', textContent: 'এখনো কোনো ডকুমেন্ট নেই।' })]));
+}
+$('dcF').onchange = async () => {
+  const fs = [...$('dcF').files]; $('dcF').value = '';
+  for (const f of fs) {
+    $('dcSt').textContent = f.name + ' পড়া হচ্ছে…';
+    try { await docUpload(f); $('dcSt').textContent = f.name + ' জমা হয়েছে ✓'; }
+    catch (e) { $('dcSt').textContent = f.name + ': ' + (e.message || 'হয়নি'); }
+  }
+  docList();
+};
+document.querySelector('.tabs button[data-p="docs"]').addEventListener('click', docList);
+$('rep').onclick = async () => {
+  const t = lastA || 'আমি কাইরা। আপনি কি আমার কথা শুনতে পাচ্ছেন?';
+  convo = false; stopCloud(); try { speechSynthesis.cancel(); } catch (e) {}
+  setStatus('বলছি…');
+  if (sess) {
+    let ok = false; try { ok = await playCloud(cleanSpoken(t)); } catch (e) { lastTtsErr = 'সংযোগ হয়নি'; }
+    if (ok === null) return;
+    if (ok) { setStatus('বলা হলো (' + lastTtsInfo + ')'); return; }
+    setStatus('ক্লাউড ভয়েস চলেনি: ' + lastTtsErr + '। ফোনের ভয়েস চেষ্টা হচ্ছে।');
+  }
+  speakBrowser(t);
+};
 
 function voiceInfo() {
   const el_ = $('vcSt'); if (!el_) return;
