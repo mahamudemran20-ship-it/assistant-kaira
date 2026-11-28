@@ -262,7 +262,7 @@ async function askAI(text) {
       tasks: db.tasks.filter(x => !x.done).slice(0, 20).map(x => x.text), notes: db.notes.slice(0, 10).map(n => n.text),
       sales_total: sum(db.sales), expense_total: sum(db.expenses), today: new Date().toISOString().slice(0, 10)
     };
-    const r = await sbReq('/functions/v1/dynamic-processor', { method: 'POST', body: JSON.stringify({ text, ctx, history: chat.slice(-6) }) });
+    const r = await sbReq('/functions/v1/smooth-api', { method: 'POST', body: JSON.stringify({ text, ctx, history: chat.slice(-6) }) });
     return r.ok ? await r.json() : null;
   } catch (e) { return null; }
 }
@@ -314,16 +314,27 @@ function pickVoice() {
   bnVoice = vs.find(v => /google|neural|natural/i.test(v.name)) || vs.find(v => /female|\bbn-BD\b/i.test(v.name + v.lang)) || vs[0] || null;
 }
 if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
+
+/* ---------- ভাষা চেনা + পরিষ্কার ভয়েস (ইংরেজি ও বাংলা দুটোই) ---------- */
+const isEn = t => { const s = String(t); const la = (s.match(/[A-Za-z]/g) || []).length, bn = (s.match(/[\u0980-\u09FF]/g) || []).length; return la > bn; };
+let enVoice = null;
+function pickEn() { try { const vs = speechSynthesis.getVoices().filter(v => /^en/i.test(v.lang)); enVoice = vs.find(v => /google|neural|natural|aria|jenny/i.test(v.name) && /en-(US|GB)/i.test(v.lang)) || vs.find(v => /en-US/i.test(v.lang)) || vs[0] || null; } catch (e) {} }
+if ('speechSynthesis' in window) { pickEn(); speechSynthesis.addEventListener('voiceschanged', pickEn); }
+function setVoiceFor(u, text) {
+  if (isEn(text)) { u.lang = enVoice ? enVoice.lang : 'en-US'; if (enVoice) u.voice = enVoice; u.rate = 0.95; }
+  else { u.lang = bnVoice ? bnVoice.lang : 'bn-IN'; if (bnVoice) u.voice = bnVoice; u.rate = 0.9; }
+  u.pitch = 1.05; u.volume = 1;
+}
+function unstick() { try { if (talking && !speechSynthesis.speaking && aud.paused && !ttsBusy && !spkPending) talking = false; } catch (e) {} }
 function speakBrowser(text) {
   if (!('speechSynthesis' in window)) return;
   stopRec();
   try {
     speechSynthesis.cancel();
     // ছোট বিরতি দিয়ে ধীরে, মানুষের মতো বলার জন্য
-    const spoken = toBn(text).replace(/৳/g, '').replace(/\s*[·—\n]+\s*/g, '। ').replace(/([,।!?])\s*/g, '$1 ');
+    const spoken = (isEn(text) ? String(text) : toBn(text)).replace(/৳/g, '').replace(/\s*[·—\n]+\s*/g, isEn(text) ? '. ' : '। ').replace(/([,।!?])\s*/g, '$1 ');
     const u = new SpeechSynthesisUtterance(spoken);
-    u.lang = bnVoice ? bnVoice.lang : 'bn-IN'; if (bnVoice) u.voice = bnVoice;
-    u.rate = 0.8; u.pitch = 1.05; u.volume = 1;
+    setVoiceFor(u, spoken);
     u.onstart = () => { talking = true; mood('speak', L('বলছি', 'Speaking')); };
     u.onend = u.onerror = () => { talking = false; armedUntil = Date.now() + 10000; mood('', L('শান্ত', 'Calm')); if (afterSpeech()) return; if (wakeOn) listen('wake'); };
     setTimeout(() => { try { speechSynthesis.resume(); speechSynthesis.speak(u); } catch (e) { talking = false; } }, 150);
@@ -348,7 +359,7 @@ function listen(mode) {
     if (mode === 'manual') addMsg('a', 'মাইক্রোফোন চালাতে হলে পেজটি https লিংকে খুলুন, যেমন Netlify। এখন লিখে বলতে পারেন।');
     return;
   }
-  if (talking) return;
+  unstick(); if (talking) return;
   stopRec();
   const me = rec = new SR();
   me.lang = lang === 'bn' ? bnRec : 'en-US'; let got = false;
@@ -367,6 +378,8 @@ function listen(mode) {
       bnRec = 'bn-IN'; if (rec === me) rec = null; setTimeout(() => listen(mode), 200);
     } else if (e.error === 'no-speech') { setStatus(L('কিছু শুনতে পাইনি। মাইক চেপে আবার বলুন।', 'I did not hear anything.')); }
     else if (e.error === 'audio-capture') { convo = false; setStatus(L('মাইক্রোফোন পাওয়া যায়নি।', 'No microphone found.')); }
+    else if (e.error === 'network') { convo = false; setStatus(L('ভয়েস চিনতে ইন্টারনেট লাগে — সংযোগ ঠিক আছে কি দেখুন, তারপর আবার মাইক চাপুন।', 'Speech recognition needs internet. Check your connection and try again.')); }
+    else if (e.error !== 'aborted') { setStatus(L('ভয়েস ত্রুটি: ', 'Voice error: ') + e.error); }
   };
   me.onend = () => {
     if (rec !== me) return;
@@ -530,13 +543,12 @@ function speechIdle() {
   if (wakeOn) listen('wake');
 }
 function speakPartBrowser(text) {
-  const spoken = toBn(text).replace(/৳/g, '').replace(/\s*[·—\n]+\s*/g, '। ').trim();
+  const spoken = (isEn(text) ? String(text) : toBn(text)).replace(/৳/g, '').replace(/\s*[·—\n]+\s*/g, isEn(text) ? '. ' : '। ').trim();
   if (!spoken || !('speechSynthesis' in window)) return;
   try {
     if (!talking) { stopRec(); talking = true; mood('speak', 'বলছি'); }
     const u = new SpeechSynthesisUtterance(spoken);
-    u.lang = bnVoice ? bnVoice.lang : 'bn-IN'; if (bnVoice) u.voice = bnVoice;
-    u.rate = 0.85; u.pitch = 1.05;
+    setVoiceFor(u, spoken);
     spkPending++;
     u.onend = u.onerror = () => { spkPending--; speechIdle(); };
     try { speechSynthesis.resume(); } catch (e) {}
@@ -554,7 +566,7 @@ async function streamAI(text, onText) {
       tasks: db.tasks.filter(x => !x.done).slice(0, 20).map(x => x.text), notes: db.notes.slice(0, 10).map(n => n.text),
       sales_total: sum(db.sales), expense_total: sum(db.expenses), today: new Date().toISOString().slice(0, 10)
     };
-    const r = await sbReq('/functions/v1/dynamic-processor', { method: 'POST', body: JSON.stringify({ text, ctx, history: chat.slice(-6) }) });
+    const r = await sbReq('/functions/v1/smooth-api', { method: 'POST', body: JSON.stringify({ text, ctx, history: chat.slice(-6) }) });
     if (r.status === 401) { forceLogin('সেশন শেষ। আবার লগইন করুন।'); return null; }
     if (r.status === 503) { const m503 = 'AI এখনো চালু হয়নি। Supabase-এ ANTHROPIC_API_KEY বা OPENAI_API_KEY বসাতে হবে।'; onText(m503); return m503; }
     // আমাদের ফাংশন JSON ফেরত দেয় ({reply, actions}); সেটাও গ্রহণ করি
@@ -565,7 +577,7 @@ async function streamAI(text, onText) {
     }
     if (!r.ok || !r.body) {
       let d = ''; try { const j = await r.json(); d = j.error || j.message || j.msg || ''; } catch (e) {}
-      const em = 'AI সংযোগে সমস্যা (কোড ' + r.status + ')' + (r.status === 404 ? ': ফাংশন পাওয়া যায়নি, Supabase-এ dynamic-processor Deploy করুন' : r.status >= 500 ? ': ফাংশনে ত্রুটি, Supabase Logs দেখুন' : '') + (d ? ' — ' + d : '') + '।';
+      const em = 'AI সংযোগে সমস্যা (কোড ' + r.status + ')' + (r.status === 404 ? ': ফাংশন পাওয়া যায়নি, Supabase-এ smooth-api Deploy করুন' : r.status >= 500 ? ': ফাংশনে ত্রুটি, Supabase Logs দেখুন' : '') + (d ? ' — ' + d : '') + '।';
       onText(em); return em;
     }
     const rd = r.body.getReader(), dec = new TextDecoder();
@@ -865,7 +877,7 @@ $('tgl').onclick = () => {
 const submit = () => { const v = $('tx').value.trim(); if (v) { $('tx').value = ''; run(v); } };
 $('go').onclick = submit;
 $('tx').onkeydown = e => { if (e.key === 'Enter') submit(); };
-$('mic').onclick = () => { if ((rec && $('mic').classList.contains('on')) || convo) { convo = false; try { speechSynthesis.cancel(); } catch (e) {} stopCloud(); talking = false; stopRec(); mood('', L('শান্ত', 'Calm')); if (wakeOn) listen('wake'); } else { speechSynthesis && speechSynthesis.cancel(); stopCloud(); listen('manual'); } };
+$('mic').onclick = () => { if ((rec && $('mic').classList.contains('on')) || convo) { convo = false; try { speechSynthesis.cancel(); } catch (e) {} stopCloud(); talking = false; stopRec(); mood('', L('শান্ত', 'Calm')); if (wakeOn) listen('wake'); } else { try { speechSynthesis.cancel(); } catch (e) {} stopCloud(); talking = false; spkPending = 0; listen('manual'); } };
 
 $('bad').onclick = () => {
   const amt = parseFloat($('ba').value);
@@ -893,7 +905,7 @@ document.addEventListener('pointermove', e => {
 });
 
 /* ---------- admin login ---------- */
-const FN = '/functions/v1/dynamic-processor';
+const FN = '/functions/v1/smooth-api';
 let isAdmin = false, myEmail = '';
 function showLogin(msg) { $('login').classList.add('on'); $('lgM').textContent = msg || ''; try { speechSynthesis.cancel(); } catch (e) {} }
 function applyRole() {
@@ -964,8 +976,15 @@ function stopCloud() {
 }
 async function playCloud(text) {
   const r = await callFn({ tts: String(text).slice(0, 500) });
-  if (!r.ok || !r.j.audio) { lastTtsErr = (r.j && r.j.error) || ('কোড ' + r.status); return false; }
-  const bin = atob(r.j.audio), n = bin.length, pcm = new Uint8Array(n);
+  const aB64 = r.j && (r.j.audio || r.j.audioContent || r.j.data);
+  if (!r.ok || !aB64) {
+    const ks = r.j && typeof r.j === 'object' ? Object.keys(r.j).slice(0, 5).join(',') : '';
+    lastTtsErr = (r.j && r.j.error) || (r.ok ? 'সার্ভার অডিও পাঠায়নি — smooth-api ফাংশনে tts অংশ নেই বা পুরনো ভার্সন (উত্তরে আছে: ' + (ks || 'খালি') + ')' : 'কোড ' + r.status);
+    try { console.warn('TTS response', r.status, r.j); } catch (e) {}
+    return false;
+  }
+  let bin; try { bin = atob(String(aB64).replace(/^data:[^,]*,/, '')); } catch (e) { lastTtsErr = 'অডিও ডেটা ভুল ফরম্যাটে'; return false; }
+  const n = bin.length, pcm = new Uint8Array(n);
   for (let i = 0; i < n; i++) pcm[i] = bin.charCodeAt(i);
   const rate = r.j.rate || 24000, h = new DataView(new ArrayBuffer(44));
   const w = (o, t) => { for (let i = 0; i < t.length; i++) h.setUint8(o + i, t.charCodeAt(i)); };
@@ -995,7 +1014,7 @@ async function pumpTts() {
   }
   ttsBusy = false;
 }
-const cleanSpoken = t => toBn(t).replace(/৳/g, '').replace(/\s*[·—\n]+\s*/g, '। ').trim();
+const cleanSpoken = t => (isEn(t) ? String(t) : toBn(t)).replace(/৳/g, '').replace(/\s*[·—\n]+\s*/g, '। ').trim();
 function speak(text) {
   if (!cloudOn()) return speakBrowser(text);
   const spoken = cleanSpoken(text); if (!spoken) return;
