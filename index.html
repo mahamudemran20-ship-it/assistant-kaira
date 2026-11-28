@@ -262,7 +262,7 @@ async function askAI(text) {
       tasks: db.tasks.filter(x => !x.done).slice(0, 20).map(x => x.text), notes: db.notes.slice(0, 10).map(n => n.text),
       sales_total: sum(db.sales), expense_total: sum(db.expenses), today: new Date().toISOString().slice(0, 10)
     };
-    const r = await sbReq('/functions/v1/smooth-api', { method: 'POST', body: JSON.stringify({ text, ctx, history: chat.slice(-6) }) });
+    const r = await sbReq('/functions/v1/dynamic-processor', { method: 'POST', body: JSON.stringify({ text, ctx, history: chat.slice(-6) }) });
     return r.ok ? await r.json() : null;
   } catch (e) { return null; }
 }
@@ -566,7 +566,7 @@ async function streamAI(text, onText) {
       tasks: db.tasks.filter(x => !x.done).slice(0, 20).map(x => x.text), notes: db.notes.slice(0, 10).map(n => n.text),
       sales_total: sum(db.sales), expense_total: sum(db.expenses), today: new Date().toISOString().slice(0, 10)
     };
-    const r = await sbReq('/functions/v1/smooth-api', { method: 'POST', body: JSON.stringify({ text, ctx, history: chat.slice(-6) }) });
+    const r = await sbReq('/functions/v1/dynamic-processor', { method: 'POST', body: JSON.stringify({ text, ctx, history: chat.slice(-6) }) });
     if (r.status === 401) { forceLogin('সেশন শেষ। আবার লগইন করুন।'); return null; }
     if (r.status === 503) { const m503 = 'AI এখনো চালু হয়নি। Supabase-এ ANTHROPIC_API_KEY বা OPENAI_API_KEY বসাতে হবে।'; onText(m503); return m503; }
     // আমাদের ফাংশন JSON ফেরত দেয় ({reply, actions}); সেটাও গ্রহণ করি
@@ -577,7 +577,7 @@ async function streamAI(text, onText) {
     }
     if (!r.ok || !r.body) {
       let d = ''; try { const j = await r.json(); d = j.error || j.message || j.msg || ''; } catch (e) {}
-      const em = 'AI সংযোগে সমস্যা (কোড ' + r.status + ')' + (r.status === 404 ? ': ফাংশন পাওয়া যায়নি, Supabase-এ smooth-api Deploy করুন' : r.status >= 500 ? ': ফাংশনে ত্রুটি, Supabase Logs দেখুন' : '') + (d ? ' — ' + d : '') + '।';
+      const em = 'AI সংযোগে সমস্যা (কোড ' + r.status + ')' + (r.status === 404 ? ': ফাংশন পাওয়া যায়নি, Supabase-এ dynamic-processor Deploy করুন' : r.status >= 500 ? ': ফাংশনে ত্রুটি, Supabase Logs দেখুন' : '') + (d ? ' — ' + d : '') + '।';
       onText(em); return em;
     }
     const rd = r.body.getReader(), dec = new TextDecoder();
@@ -905,7 +905,7 @@ document.addEventListener('pointermove', e => {
 });
 
 /* ---------- admin login ---------- */
-const FN = '/functions/v1/smooth-api';
+const FN = '/functions/v1/dynamic-processor';
 let isAdmin = false, myEmail = '';
 function showLogin(msg) { $('login').classList.add('on'); $('lgM').textContent = msg || ''; try { speechSynthesis.cancel(); } catch (e) {} }
 function applyRole() {
@@ -979,7 +979,7 @@ async function playCloud(text) {
   const aB64 = r.j && (r.j.audio || r.j.audioContent || r.j.data);
   if (!r.ok || !aB64) {
     const ks = r.j && typeof r.j === 'object' ? Object.keys(r.j).slice(0, 5).join(',') : '';
-    lastTtsErr = (r.j && r.j.error) || (r.ok ? 'সার্ভার অডিও পাঠায়নি — smooth-api ফাংশনে tts অংশ নেই বা পুরনো ভার্সন (উত্তরে আছে: ' + (ks || 'খালি') + ')' : 'কোড ' + r.status);
+    lastTtsErr = (r.j && r.j.error) || (r.ok ? 'সার্ভার অডিও পাঠায়নি — dynamic-processor ফাংশনে tts অংশ নেই বা পুরনো ভার্সন (উত্তরে আছে: ' + (ks || 'খালি') + ')' : 'কোড ' + r.status);
     try { console.warn('TTS response', r.status, r.j); } catch (e) {}
     return false;
   }
