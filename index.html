@@ -139,6 +139,7 @@ body.kon h1{color:#ffc0dc;text-shadow:0 1px 8px rgba(0,0,0,.7)}
 <div class="row"><input id="aiM" placeholder="মডেলের নাম"><button class="send" id="aiS">✓</button></div>
 <div class="row"><button class="sm" id="aiT">পরীক্ষা করুন</button></div><div class="note" id="aiR">key শুধু এই ডিভাইসের ব্রাউজারে থাকে, ক্লাউডে সিঙ্ক হয় না। অন্যের ডিভাইসে key দেবেন না, আর খরচের সীমা দেওয়া key ব্যবহার করুন।</div></div>
 <h3>ভয়েস</h3><div class="note" id="vcSt"></div><div class="row"><button class="sm" id="vcT">ভয়েস পরীক্ষা করুন</button></div>
+<audio id="vcP" controls playsinline style="width:100%;margin:6px 0"></audio>
 <h3>সংযোগ</h3>
 <div class="li"><span>Google (Gmail · Drive · Calendar)</span><span class="no">সংযুক্ত নয়</span></div>
 <div class="li"><span>Facebook Business</span><span class="no">সংযুক্ত নয়</span></div>
@@ -305,7 +306,7 @@ function pickVoice() {
   bnVoice = vs.find(v => /google|neural|natural/i.test(v.name)) || vs.find(v => /female|\bbn-BD\b/i.test(v.name + v.lang)) || vs[0] || null;
 }
 if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
-function speak(text) {
+function speakBrowser(text) {
   if (!('speechSynthesis' in window)) return;
   stopRec();
   try {
@@ -520,7 +521,7 @@ function speechIdle() {
   if (afterSpeech()) return;
   if (wakeOn) listen('wake');
 }
-function speakPart(text) {
+function speakPartBrowser(text) {
   const spoken = toBn(text).replace(/৳/g, '').replace(/\s*[·—\n]+\s*/g, '। ').trim();
   if (!spoken || !('speechSynthesis' in window)) return;
   try {
@@ -579,7 +580,7 @@ function visibleText(acc) {
 function aiOr(t, miss) {
   if (!hasAI()) return say(miss + L(' সব প্রশ্নের উত্তর দিতে "আরও" ট্যাবে AI-এর API key দিন।', ''), null, 'concern');
   mood('listen', 'ভাবছি'); setStatus('একটু ভাবছি...');
-  try { speechSynthesis.cancel(); } catch (e) {}
+  try { speechSynthesis.cancel(); } catch (e) {} stopCloud();
   spkPending = 0; streamEnded = false;
   const bubble = addMsg('a', '…');
   let spokenLen = 0, first = true;
@@ -855,7 +856,7 @@ $('tgl').onclick = () => {
 const submit = () => { const v = $('tx').value.trim(); if (v) { $('tx').value = ''; run(v); } };
 $('go').onclick = submit;
 $('tx').onkeydown = e => { if (e.key === 'Enter') submit(); };
-$('mic').onclick = () => { if ((rec && $('mic').classList.contains('on')) || convo) { convo = false; try { speechSynthesis.cancel(); } catch (e) {} talking = false; stopRec(); mood('', L('শান্ত', 'Calm')); if (wakeOn) listen('wake'); } else { speechSynthesis && speechSynthesis.cancel(); listen('manual'); } };
+$('mic').onclick = () => { if ((rec && $('mic').classList.contains('on')) || convo) { convo = false; try { speechSynthesis.cancel(); } catch (e) {} stopCloud(); talking = false; stopRec(); mood('', L('শান্ত', 'Calm')); if (wakeOn) listen('wake'); } else { speechSynthesis && speechSynthesis.cancel(); stopCloud(); listen('manual'); } };
 
 $('bad').onclick = () => {
   const amt = parseFloat($('ba').value);
@@ -942,6 +943,82 @@ $('auA').onclick = async () => {
   $('auE').value = $('auP').value = ''; mood('happy', 'ইউজার তৈরি হয়েছে', 2500); loadUsers();
 };
 
+/* ---------- ক্লাউড ভয়েস (Gemini TTS): ফোনের নিজস্ব বাংলা ভয়েস না থাকলেও কথা বলে ---------- */
+const aud = new Audio(); aud.setAttribute('playsinline', '');
+let ttsOK = true, ttsBusy = false, ttsQ = [], curRes = null, lastTtsErr = '', lastTtsInfo = '', lastUrl = '';
+aud.volume = 1; aud.muted = false;
+const cloudOn = () => ttsOK && !!sess;
+function stopCloud() {
+  ttsQ.length = 0; try { aud.pause(); } catch (e) {}
+  if (curRes) { const r = curRes; curRes = null; r(null); }
+  spkPending = 0;
+}
+async function playCloud(text) {
+  const r = await callFn({ tts: String(text).slice(0, 500) });
+  if (!r.ok || !r.j.audio) { lastTtsErr = (r.j && r.j.error) || ('কোড ' + r.status); return false; }
+  const bin = atob(r.j.audio), n = bin.length, pcm = new Uint8Array(n);
+  for (let i = 0; i < n; i++) pcm[i] = bin.charCodeAt(i);
+  const rate = r.j.rate || 24000, h = new DataView(new ArrayBuffer(44));
+  const w = (o, t) => { for (let i = 0; i < t.length; i++) h.setUint8(o + i, t.charCodeAt(i)); };
+  w(0, 'RIFF'); h.setUint32(4, 36 + n, true); w(8, 'WAVE'); w(12, 'fmt '); h.setUint32(16, 16, true);
+  h.setUint16(20, 1, true); h.setUint16(22, 1, true); h.setUint32(24, rate, true); h.setUint32(28, rate * 2, true);
+  h.setUint16(32, 2, true); h.setUint16(34, 16, true); w(36, 'data'); h.setUint32(40, n, true);
+  let peak = 0; const smp = new Int16Array(pcm.buffer, 0, n >> 1);
+  for (let i = 0; i < smp.length; i += 8) { const a = Math.abs(smp[i]); if (a > peak) peak = a; }
+  lastTtsInfo = ((n / 2) / rate).toFixed(1) + ' সেকেন্ড, শব্দের মাত্রা ' + peak + '/32767';
+  if (lastUrl) { try { URL.revokeObjectURL(lastUrl); } catch (e) {} }
+  const url = lastUrl = URL.createObjectURL(new Blob([h.buffer, pcm], { type: 'audio/wav' }));
+  return new Promise(res => {
+    curRes = res;
+    aud.onended = () => { curRes = null; res(true); };
+    aud.onerror = () => { lastTtsErr = 'অডিও চালানো যায়নি'; curRes = null; res(false); };
+    aud.src = url;
+    aud.play().catch(() => { lastTtsErr = 'ব্রাউজার শব্দ চালাতে দিচ্ছে না, স্ক্রিনে একবার ট্যাপ করুন'; curRes = null; res(false); });
+  });
+}
+async function pumpTts() {
+  if (ttsBusy) return; ttsBusy = true;
+  while (ttsQ.length) {
+    const it = ttsQ.shift(); let ok = false;
+    try { ok = await playCloud(it.text); } catch (e) { lastTtsErr = 'সংযোগ হয়নি'; }
+    if (ok === false) { ttsOK = false; ttsQ.length = 0; }
+    it.done(ok);
+  }
+  ttsBusy = false;
+}
+const cleanSpoken = t => toBn(t).replace(/৳/g, '').replace(/\s*[·—\n]+\s*/g, '। ').trim();
+function speak(text) {
+  if (!cloudOn()) return speakBrowser(text);
+  const spoken = cleanSpoken(text); if (!spoken) return;
+  stopRec(); stopCloud(); talking = true; mood('speak', L('বলছি', 'Speaking'));
+  ttsQ.push({ text: spoken, done: ok => {
+    if (ok === null) return;
+    talking = false;
+    if (!ok) return speakBrowser(text);
+    armedUntil = Date.now() + 10000; mood('', L('শান্ত', 'Calm'));
+    if (afterSpeech()) return;
+    if (wakeOn) listen('wake');
+  } });
+  pumpTts();
+}
+function speakPart(text) {
+  if (!cloudOn()) return speakPartBrowser(text);
+  const spoken = cleanSpoken(text); if (!spoken) return;
+  if (!talking) { stopRec(); talking = true; mood('speak', 'বলছি'); }
+  spkPending++;
+  ttsQ.push({ text: spoken, done: ok => {
+    if (ok === null) return;
+    spkPending--;
+    if (!ok) return speakPartBrowser(text);
+    speechIdle();
+  } });
+  pumpTts();
+}
+// ফোন ট্যাপ করলে অডিও চালানোর অনুমতি খুলে নেয় (iPhone-এর জন্য জরুরি)
+document.addEventListener('pointerdown', () => {
+  try { aud.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA='; aud.play().catch(() => {}); } catch (e) {}
+}, { once: true });
+
 function voiceInfo() {
   const el_ = $('vcSt'); if (!el_) return;
   if (!('speechSynthesis' in window)) { el_.textContent = 'এই ব্রাউজারে ভয়েস সাপোর্ট নেই। Safari বা Chrome ব্যবহার করুন।'; return; }
@@ -949,8 +1026,19 @@ function voiceInfo() {
   el_.textContent = bn.length ? 'বাংলা ভয়েস পাওয়া গেছে: ' + (bnVoice ? bnVoice.name : bn[0].name) + '। শব্দ না এলে ফোনের সাইলেন্ট সুইচ বন্ধ করে ভলিউম বাড়ান।'
     : 'এই ডিভাইসে বাংলা ভয়েস নেই (মোট ' + vs.length + 'টি ভয়েস)। iPhone: Settings → Accessibility → Spoken Content → Voices → Bengali ডাউনলোড করুন। Android: Settings → Text-to-speech-এ বাংলা ভাষা বেছে নিন।';
 }
-$('vcT').onclick = () => {
+$('vcT').onclick = async () => {
   voiceInfo();
+  if (sess) {
+    const bx = $('vcSt'); bx.textContent = 'ক্লাউড ভয়েস পরীক্ষা হচ্ছে…'; stopCloud();
+    let ok = false; try { ok = await playCloud('আমি কাইরা। আপনি কি আমার কথা শুনতে পাচ্ছেন?'); } catch (e) { lastTtsErr = 'সংযোগ হয়নি'; }
+    if (ok) {
+      ttsOK = true; $('vcP').src = lastUrl;
+      bx.textContent = 'ক্লাউড ভয়েস চলেছে (' + lastTtsInfo + ')। শব্দ না এলে নিচের প্লেয়ারে ▶ চাপুন, আর ফোনের পাশের বোতামে ভলিউম বাড়ান।';
+      return;
+    }
+    bx.textContent = 'ক্লাউড ভয়েস চলেনি (' + lastTtsErr + ')। ফোনের নিজস্ব ভয়েস দিয়ে চেষ্টা হচ্ছে।';
+  }
+
   if (!('speechSynthesis' in window)) return;
   const box = $('vcSt'), base = box.textContent;
   let started = false;
