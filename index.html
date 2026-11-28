@@ -610,7 +610,7 @@ function aiOr(t, miss) {
     const i = acc.indexOf(MK);
     if (i >= 0) { try { applyActions(JSON.parse(acc.slice(i + MK.length).trim())); } catch (e) {} }
     lastA = vis;
-    chat.push({ role: 'user', content: t }, { role: 'assistant', content: vis.slice(0, 600) });
+    chat.push({ role: 'user', content: t }, { role: 'assistant', content: vis.slice(0, 1500) });
   });
 }
 const sum = a => a.reduce((s, x) => s + x.amt, 0);
