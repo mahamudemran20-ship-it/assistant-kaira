@@ -147,7 +147,9 @@ body.kon h1{color:#ffc0dc;text-shadow:0 1px 8px rgba(0,0,0,.7)}
 <div class="row"><input id="aiK" type="password" placeholder="API key" autocomplete="off"></div>
 <div class="row"><input id="aiM" placeholder="মডেলের নাম"><button class="send" id="aiS">✓</button></div>
 <div class="row"><button class="sm" id="aiT">পরীক্ষা করুন</button></div><div class="note" id="aiR">key শুধু এই ডিভাইসের ব্রাউজারে থাকে, ক্লাউডে সিঙ্ক হয় না। অন্যের ডিভাইসে key দেবেন না, আর খরচের সীমা দেওয়া key ব্যবহার করুন।</div></div>
-<h3>ভয়েস</h3><div class="note" id="vcSt"></div><div class="row"><select id="vcV"></select></div>
+<h3>ভয়েস</h3><div class="note" id="vcSt"></div><div class="row"><select id="vcP"><option value="auto">ক্লাউড ভয়েস: অটো</option><option value="openai">ChatGPT (OpenAI) ভয়েস</option><option value="gemini">Gemini ভয়েস</option></select></div>
+<div class="row"><input id="vcK" type="password" placeholder="ভয়েসের API key (ঐচ্ছিক)" autocomplete="off"></div>
+<div class="row"><select id="vcV"></select></div>
 <div class="row"><select id="vcR"><option value="0.7">খুব ধীর</option><option value="0.85">ধীর ও পরিষ্কার</option><option value="1">স্বাভাবিক</option><option value="1.15">দ্রুত</option></select><button class="sm" id="vcT">ভয়েস পরীক্ষা করুন</button></div>
 <audio id="vcP" controls playsinline style="width:100%;margin:6px 0"></audio>
 <h3>সংযোগ</h3>
@@ -1015,9 +1017,43 @@ function stopCloud() {
   if (curRes) { const r = curRes; curRes = null; r(null); }
   spkPending = 0;
 }
+const TTS_MODELS = ['gemini-2.5-flash-preview-tts', 'gemini-3.1-flash-tts-preview', 'gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'];
+async function ttsGemini(text, key) {
+  let last = { ok: false, status: 0, j: { error: 'tts' } };
+  for (const m of TTS_MODELS) {
+    try {
+      const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + m + ':generateContent', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+        body: JSON.stringify({ contents: [{ parts: [{ text: 'Say this in clear, standard Bengali with correct pronunciation, calmly and at a steady pace: ' + text }] }], generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Kore' } } } } }) });
+      const j = await r.json().catch(() => ({}));
+      const a = j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts[0].inlineData;
+      if (r.ok && a) return { ok: true, status: 200, j: { audio: a.data, rate: 24000 } };
+      last = { ok: false, status: r.status, j: { error: (j.error && j.error.message) || 'tts' } };
+      if (r.status === 429 || r.status === 401 || r.status === 403) break;
+    } catch (e) { return { ok: false, status: 0, j: { error: 'সংযোগ হয়নি' } }; }
+  }
+  return last;
+}
+async function ttsOpenAI(text, key) {
+  try {
+    const r = await fetch('https://api.openai.com/v1/audio/speech', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
+      body: JSON.stringify({ model: 'gpt-4o-mini-tts', voice: 'coral', input: text, instructions: 'Speak in clear, standard Bengali with correct pronunciation. Warm, natural and calm, at a steady pace.', response_format: 'pcm' }) });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); return { ok: false, status: r.status, j: { error: (j.error && j.error.message) || 'tts' } }; }
+    const u = new Uint8Array(await r.arrayBuffer()); let bin = '';
+    for (let i = 0; i < u.length; i += 0x8000) bin += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+    return { ok: true, status: 200, j: { audio: btoa(bin), rate: 24000 } };
+  } catch (e) { return { ok: false, status: 0, j: { error: 'সংযোগ হয়নি' } }; }
+}
+async function ttsFetch(text) {
+  const cfg = store.get('ai', null), prov = store.get('vprov', 'auto'), vk = String(store.get('vkey', '') || '').trim();
+  const own = p => (cfg && cfg.key && cfg.p === p) ? cfg.key : '';
+  if (prov === 'openai') { const k = vk || own('openai'); if (k) return ttsOpenAI(text, k); }
+  else if (prov === 'gemini') { const k = vk || own('gemini'); if (k) return ttsGemini(text, k); }
+  else { if (own('gemini')) return ttsGemini(text, own('gemini')); if (own('openai')) return ttsOpenAI(text, own('openai')); }
+  return callFn({ tts: text });
+}
 async function playCloud(text) {
-  const r = await callFn({ tts: String(text).slice(0, 500) });
-  if (!r.ok || !r.j.audio) { lastTtsErr = shortErr((r.j && r.j.error) || ('কোড ' + r.status)); return false; }
+  const r = await ttsFetch(String(text).slice(0, 500));
+  if (!r.ok || !r.j.audio) { lastTtsErr = r.status === 404 ? 'সার্ভার ফাংশন নেই, "আরও" ট্যাবে Gemini key দিন' : shortErr((r.j && r.j.error) || ('কোড ' + r.status)); return false; }
   const bin = atob(r.j.audio), n = bin.length, pcm = new Uint8Array(n);
   for (let i = 0; i < n; i++) pcm[i] = bin.charCodeAt(i);
   const rate = r.j.rate || 24000, h = new DataView(new ArrayBuffer(44));
@@ -1359,6 +1395,9 @@ async function appCmd(raw) {
 
 $('vcV').onchange = e => { vName = e.target.value; store.set('vname', vName); pickVoice(); };
 $('vcR').onchange = e => { vRate = Number(e.target.value) || 0.85; store.set('vrate', vRate); };
+$('vcP').value = store.get('vprov', 'auto'); $('vcK').value = store.get('vkey', '') || '';
+$('vcP').onchange = e => { store.set('vprov', e.target.value); ttsOK = true; };
+$('vcK').onchange = e => { store.set('vkey', e.target.value.trim()); ttsOK = true; };
 fillVoiceUI();
 
 /* ---------- start ---------- */
