@@ -399,9 +399,26 @@ function listen(mode) {
   const me = rec = new SR();
   me.lang = lang === 'bn' ? bnRec : 'en-US'; let got = false;
   me.continuous = mode === 'wake';
-  me.interimResults = false;
+  me.interimResults = mode === 'manual';   // কথা চলার সময়ই শব্দ ধরে, শেষ হওয়ার অপেক্ষা কম করে
+  let spokenBuf = '', quietT = null;
+  const fireNow = () => {
+    clearTimeout(quietT);
+    const txt = spokenBuf.trim();
+    if (got || !txt) return;
+    got = true;
+    if (rec === me) stopRec();
+    heard(txt, mode);
+  };
   if (mode === 'manual') { $('mic').classList.add('on'); mood('listen', L('শুনছি', 'Listening')); }
   me.onresult = e => {
+    if (mode === 'manual') {
+      let txt = '', fin = false;
+      for (let i = 0; i < e.results.length; i++) { txt += e.results[i][0].transcript + ' '; if (e.results[i].isFinal) fin = true; }
+      spokenBuf = txt; clearTimeout(quietT);
+      if (fin) return fireNow();
+      quietT = setTimeout(fireNow, 900);   // ০.৯ সেকেন্ড চুপ থাকলেই ধরে নেয় কথা শেষ
+      return;
+    }
     for (let i = e.resultIndex; i < e.results.length; i++)
       if (e.results[i].isFinal) { got = true; heard(e.results[i][0].transcript.trim(), mode); }
   };
@@ -646,7 +663,7 @@ function aiOr(t, miss) {
     const vis = visibleText(acc);
     if (vis.trim()) { if (first) { first = false; setStatus(''); } bubble.textContent = vis; const lg = $('log'); lg.scrollTop = lg.scrollHeight; }
     const rest = vis.slice(spokenLen);
-    const cut = Math.max(rest.lastIndexOf('।'), rest.lastIndexOf('!'), rest.lastIndexOf('?'), rest.lastIndexOf('\n'));
+    const cut = Math.max(rest.lastIndexOf('।'), rest.lastIndexOf('!'), rest.lastIndexOf('?'), rest.lastIndexOf('\n'), rest.lastIndexOf('. '));
     if (cut >= 0) { speakPart(rest.slice(0, cut + 1)); spokenLen += cut + 1; }
   }).then(acc => {
     setStatus('');
