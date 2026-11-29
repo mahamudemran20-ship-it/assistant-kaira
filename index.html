@@ -211,10 +211,15 @@ async function setSess(r) {
 const authPost = (grant, body) => fetch(SB.url + '/auth/v1/token?grant_type=' + grant, { method: 'POST', headers: { apikey: SB.key, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 const sbLogin = (email, password) => authPost('password', { email, password }).then(setSess);
 const sbRefresh = () => authPost('refresh_token', { refresh_token: sess.refresh_token }).then(setSess);
+const FN_NAMES = ['dynamic-handler', 'dynamic-processor', 'smooth-api'];
+let fnIdx = 0;
 async function sbReq(path, opt = {}, retry = true) {
   const h = Object.assign({ apikey: SB.key, 'Content-Type': 'application/json' }, opt.headers || {});
   if (sess) h.Authorization = 'Bearer ' + sess.access_token;
+  const isFn = path.indexOf('/functions/v1/') === 0;
+  if (isFn) path = '/functions/v1/' + FN_NAMES[fnIdx];
   const r = await fetch(SB.url + path, Object.assign({}, opt, { headers: h }));
+  if (isFn && r.status === 404 && fnIdx < FN_NAMES.length - 1) { fnIdx++; return sbReq(path, opt, retry); }
   if (r.status === 401 && retry && sess && sess.refresh_token && await sbRefresh()) return sbReq(path, opt, false);
   return r;
 }
@@ -262,7 +267,7 @@ async function askAI(text) {
       tasks: db.tasks.filter(x => !x.done).slice(0, 20).map(x => x.text), notes: db.notes.slice(0, 10).map(n => n.text),
       sales_total: sum(db.sales), expense_total: sum(db.expenses), today: new Date().toISOString().slice(0, 10)
     };
-    const r = await sbReq('/functions/v1/dynamic-processor', { method: 'POST', body: JSON.stringify({ text, ctx, history: chat.slice(-6) }) });
+    const r = await sbReq('/functions/v1/dynamic-handler', { method: 'POST', body: JSON.stringify({ text, ctx, history: chat.slice(-6) }) });
     return r.ok ? await r.json() : null;
   } catch (e) { return null; }
 }
@@ -322,8 +327,8 @@ function pickEn() { try { const vs = speechSynthesis.getVoices().filter(v => /^e
 if ('speechSynthesis' in window) { pickEn(); speechSynthesis.addEventListener('voiceschanged', pickEn); }
 function setVoiceFor(u, text) {
   if (isEn(text)) { u.lang = enVoice ? enVoice.lang : 'en-US'; if (enVoice) u.voice = enVoice; u.rate = 0.95; }
-  else { u.lang = bnVoice ? bnVoice.lang : 'bn-IN'; if (bnVoice) u.voice = bnVoice; u.rate = 0.9; }
-  u.pitch = 1.05; u.volume = 1;
+  else { u.lang = bnVoice ? bnVoice.lang : 'bn-IN'; if (bnVoice) u.voice = bnVoice; u.rate = 0.88; }
+  u.pitch = 1; u.volume = 1;
 }
 function unstick() { try { if (talking && !speechSynthesis.speaking && aud.paused && !ttsBusy && !spkPending) talking = false; } catch (e) {} }
 function speakBrowser(text) {
@@ -566,7 +571,7 @@ async function streamAI(text, onText) {
       tasks: db.tasks.filter(x => !x.done).slice(0, 20).map(x => x.text), notes: db.notes.slice(0, 10).map(n => n.text),
       sales_total: sum(db.sales), expense_total: sum(db.expenses), today: new Date().toISOString().slice(0, 10)
     };
-    const r = await sbReq('/functions/v1/dynamic-processor', { method: 'POST', body: JSON.stringify({ text, ctx, history: chat.slice(-6) }) });
+    const r = await sbReq('/functions/v1/dynamic-handler', { method: 'POST', body: JSON.stringify({ text, ctx, history: chat.slice(-6) }) });
     if (r.status === 401) { forceLogin('সেশন শেষ। আবার লগইন করুন।'); return null; }
     if (r.status === 503) { const m503 = 'AI এখনো চালু হয়নি। Supabase-এ ANTHROPIC_API_KEY বা OPENAI_API_KEY বসাতে হবে।'; onText(m503); return m503; }
     // আমাদের ফাংশন JSON ফেরত দেয় ({reply, actions}); সেটাও গ্রহণ করি
@@ -577,7 +582,7 @@ async function streamAI(text, onText) {
     }
     if (!r.ok || !r.body) {
       let d = ''; try { const j = await r.json(); d = j.error || j.message || j.msg || ''; } catch (e) {}
-      const em = 'AI সংযোগে সমস্যা (কোড ' + r.status + ')' + (r.status === 404 ? ': ফাংশন পাওয়া যায়নি, Supabase-এ dynamic-processor Deploy করুন' : r.status >= 500 ? ': ফাংশনে ত্রুটি, Supabase Logs দেখুন' : '') + (d ? ' — ' + d : '') + '।';
+      const em = 'AI সংযোগে সমস্যা (কোড ' + r.status + ')' + (r.status === 404 ? ': ফাংশন পাওয়া যায়নি, Supabase-এ dynamic-handler Deploy করুন' : r.status >= 500 ? ': ফাংশনে ত্রুটি, Supabase Logs দেখুন' : '') + (d ? ' — ' + d : '') + '।';
       onText(em); return em;
     }
     const rd = r.body.getReader(), dec = new TextDecoder();
@@ -905,7 +910,7 @@ document.addEventListener('pointermove', e => {
 });
 
 /* ---------- admin login ---------- */
-const FN = '/functions/v1/dynamic-processor';
+const FN = '/functions/v1/dynamic-handler';
 let isAdmin = false, myEmail = '';
 function showLogin(msg) { $('login').classList.add('on'); $('lgM').textContent = msg || ''; try { speechSynthesis.cancel(); } catch (e) {} }
 function applyRole() {
@@ -979,7 +984,7 @@ async function playCloud(text) {
   const aB64 = r.j && (r.j.audio || r.j.audioContent || r.j.data);
   if (!r.ok || !aB64) {
     const ks = r.j && typeof r.j === 'object' ? Object.keys(r.j).slice(0, 5).join(',') : '';
-    lastTtsErr = (r.j && r.j.error) || (r.ok ? 'সার্ভার অডিও পাঠায়নি — dynamic-processor ফাংশনে tts অংশ নেই বা পুরনো ভার্সন (উত্তরে আছে: ' + (ks || 'খালি') + ')' : 'কোড ' + r.status);
+    lastTtsErr = (r.j && r.j.error) || (r.ok ? 'সার্ভার অডিও পাঠায়নি — dynamic-handler ফাংশনে tts অংশ নেই বা পুরনো ভার্সন (উত্তরে আছে: ' + (ks || 'খালি') + ')' : 'কোড ' + r.status);
     try { console.warn('TTS response', r.status, r.j); } catch (e) {}
     return false;
   }
@@ -1014,19 +1019,46 @@ async function pumpTts() {
   }
   ttsBusy = false;
 }
-const cleanSpoken = t => (isEn(t) ? String(t) : toBn(t)).replace(/৳/g, '').replace(/\s*[·—\n]+\s*/g, '। ').trim();
+const cleanSpoken = t => {
+  let s = String(t).replace(/https?:\/\/\S+/g, ' ')
+    .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}️]/gu, ' ')
+    .replace(/[*_#`~>|\[\]{}<>]/g, ' ');
+  const en = isEn(s), unit = en ? ' taka' : ' টাকা';
+  s = s.replace(/৳\s*([\d০-৯][\d০-৯,]*(?:\.\d+)?)|([\d০-৯][\d০-৯,]*(?:\.\d+)?)\s*৳/g, (m, a, b) => (a || b) + unit).replace(/৳/g, '');
+  s = (en ? s : toBn(s)).replace(/\s*[·—\n]+\s*/g, en ? '. ' : '। ').replace(/\s+/g, ' ').trim();
+  return s;
+};
+// লম্বা উত্তর ছোট ছোট বাক্যে ভাগ করে দেয়, যাতে ভয়েস কাটা না পড়ে আর স্পষ্ট শোনা যায়
+function splitSpoken(s, max = 200) {
+  const parts = s.match(/[^।.!?]+[।.!?]*\s*/g) || [s], out = [];
+  let cur = '';
+  parts.forEach(p => {
+    p = p.trim(); if (!p) return;
+    while (p.length > max) {
+      let i = p.lastIndexOf(',', max); if (i < 40) i = p.lastIndexOf(' ', max); if (i < 40) i = max;
+      if (cur) { out.push(cur); cur = ''; }
+      out.push(p.slice(0, i + 1).trim()); p = p.slice(i + 1).trim();
+    }
+    if (!p) return;
+    if ((cur + ' ' + p).trim().length > max) { if (cur) out.push(cur); cur = p; } else cur = (cur + ' ' + p).trim();
+  });
+  if (cur) out.push(cur);
+  return out.length ? out : [s];
+}
 function speak(text) {
   if (!cloudOn()) return speakBrowser(text);
   const spoken = cleanSpoken(text); if (!spoken) return;
   stopRec(); stopCloud(); talking = true; mood('speak', L('বলছি', 'Speaking'));
-  ttsQ.push({ text: spoken, done: ok => {
-    if (ok === null) return;
+  const chunks = splitSpoken(spoken), st = { failed: false };
+  chunks.forEach((c, i) => ttsQ.push({ text: c, done: ok => {
+    if (ok === null || st.failed) return;
+    if (!ok) { st.failed = true; talking = false; return speakBrowser(text); }
+    if (i < chunks.length - 1) return;
     talking = false;
-    if (!ok) return speakBrowser(text);
     armedUntil = Date.now() + 10000; mood('', L('শান্ত', 'Calm'));
     if (afterSpeech()) return;
     if (wakeOn) listen('wake');
-  } });
+  } }));
   pumpTts();
 }
 function speakPart(text) {
