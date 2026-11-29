@@ -147,7 +147,8 @@ body.kon h1{color:#ffc0dc;text-shadow:0 1px 8px rgba(0,0,0,.7)}
 <div class="row"><input id="aiK" type="password" placeholder="API key" autocomplete="off"></div>
 <div class="row"><input id="aiM" placeholder="মডেলের নাম"><button class="send" id="aiS">✓</button></div>
 <div class="row"><button class="sm" id="aiT">পরীক্ষা করুন</button></div><div class="note" id="aiR">key শুধু এই ডিভাইসের ব্রাউজারে থাকে, ক্লাউডে সিঙ্ক হয় না। অন্যের ডিভাইসে key দেবেন না, আর খরচের সীমা দেওয়া key ব্যবহার করুন।</div></div>
-<h3>ভয়েস</h3><div class="note" id="vcSt"></div><div class="row"><button class="sm" id="vcT">ভয়েস পরীক্ষা করুন</button></div>
+<h3>ভয়েস</h3><div class="note" id="vcSt"></div><div class="row"><select id="vcV"></select></div>
+<div class="row"><select id="vcR"><option value="0.7">খুব ধীর</option><option value="0.85">ধীর ও পরিষ্কার</option><option value="1">স্বাভাবিক</option><option value="1.15">দ্রুত</option></select><button class="sm" id="vcT">ভয়েস পরীক্ষা করুন</button></div>
 <audio id="vcP" controls playsinline style="width:100%;margin:6px 0"></audio>
 <h3>সংযোগ</h3>
 <div class="li"><span>Google (Gmail · Drive · Calendar)</span><span class="no">সংযুক্ত নয়</span></div>
@@ -318,9 +319,22 @@ const setStatus = t => $('st').textContent = t || '';
 /* ---------- speech out ---------- */
 let talking = false;
 let bnVoice = null;
+let vRate = Number(store.get('vrate', 0.85)) || 0.85, vName = store.get('vname', '');
+const prepSpeech = t => toBn(String(t || '')).replace(/https?:\/\/\S+/g, ' ').replace(/[\u{1F000}-\u{1FFFF}\u{2600}-\u{27BF}\uFE0F]/gu, ' ').replace(/[*_#`>~|\[\]{}()"]/g, ' ').replace(/৳/g, '').replace(/\s*[·—\n]+\s*/g, '। ').replace(/\s{2,}/g, ' ').trim();
+function fillVoiceUI() {
+  try {
+    const sv = $('vcV'), sr = $('vcR'); if (!sv || !sr) return;
+    const vs = speechSynthesis.getVoices().filter(v => /^bn/i.test(v.lang));
+    sv.textContent = ''; const a = document.createElement('option'); a.value = ''; a.textContent = 'ভয়েস: অটো'; sv.append(a);
+    vs.forEach(v => { const o = document.createElement('option'); o.value = v.name; o.textContent = v.name + ' (' + v.lang + ')'; sv.append(o); });
+    sv.value = vName; if (sv.value !== vName) sv.value = '';
+    sr.value = String(vRate);
+  } catch (e) {}
+}
 function pickVoice() {
   const vs = speechSynthesis.getVoices().filter(v => /^bn/i.test(v.lang));
-  bnVoice = vs.find(v => /google|neural|natural/i.test(v.name)) || vs.find(v => /female|\bbn-BD\b/i.test(v.name + v.lang)) || vs[0] || null;
+  bnVoice = vs.find(v => vName && v.name === vName) || vs.find(v => /premium|enhanced|neural|natural|google/i.test(v.name)) || vs.find(v => /female|\bbn-BD\b/i.test(v.name + v.lang)) || vs[0] || null;
+  fillVoiceUI();
 }
 if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
 function speakBrowser(text) { if (muteVoice()) return;
@@ -329,10 +343,10 @@ function speakBrowser(text) { if (muteVoice()) return;
   try {
     speechSynthesis.cancel();
     // ছোট বিরতি দিয়ে ধীরে, মানুষের মতো বলার জন্য
-    const spoken = toBn(text).replace(/৳/g, '').replace(/\s*[·—\n]+\s*/g, '। ').replace(/([,।!?])\s*/g, '$1 ');
+    const spoken = prepSpeech(text).replace(/([,।!?])\s*/g, '$1 ');
     const u = new SpeechSynthesisUtterance(spoken);
     u.lang = bnVoice ? bnVoice.lang : 'bn-IN'; if (bnVoice) u.voice = bnVoice;
-    u.rate = 0.8; u.pitch = 1.05; u.volume = 1;
+    u.rate = vRate; u.pitch = 1; u.volume = 1;
     u.onstart = () => { talking = true; mood('speak', L('বলছি', 'Speaking')); };
     u.onend = u.onerror = () => { talking = false; armedUntil = Date.now() + 10000; mood('', L('শান্ত', 'Calm')); if (afterSpeech()) return; if (wakeOn) listen('wake'); };
     setTimeout(() => { try { speechSynthesis.resume(); speechSynthesis.speak(u); } catch (e) { talking = false; } }, 150);
@@ -539,13 +553,13 @@ function speechIdle() {
   if (wakeOn) listen('wake');
 }
 function speakPartBrowser(text) { if (muteVoice()) return;
-  const spoken = toBn(text).replace(/৳/g, '').replace(/\s*[·—\n]+\s*/g, '। ').trim();
+  const spoken = prepSpeech(text);
   if (!spoken || !('speechSynthesis' in window)) return;
   try {
     if (!talking) { stopRec(); talking = true; mood('speak', 'বলছি'); }
     const u = new SpeechSynthesisUtterance(spoken);
     u.lang = bnVoice ? bnVoice.lang : 'bn-IN'; if (bnVoice) u.voice = bnVoice;
-    u.rate = 0.85; u.pitch = 1.05;
+    u.rate = vRate; u.pitch = 1;
     spkPending++;
     u.onend = u.onerror = () => { spkPending--; speechIdle(); };
     try { speechSynthesis.resume(); } catch (e) {}
@@ -1007,7 +1021,7 @@ async function pumpTts() {
   }
   ttsBusy = false;
 }
-const cleanSpoken = t => toBn(t).replace(/৳/g, '').replace(/\s*[·—\n]+\s*/g, '। ').trim();
+const cleanSpoken = t => prepSpeech(t);
 function speak(text) { if (muteVoice()) { talking = false; mood('', L('শান্ত', 'Calm')); if (wakeOn && !rec) listen('wake'); return; }
   if (!cloudOn()) return speakBrowser(text);
   const spoken = cleanSpoken(text); if (!spoken) return;
@@ -1138,7 +1152,7 @@ $('vcT').onclick = async () => {
   let started = false;
   try { stopRec(); speechSynthesis.cancel(); } catch (e) {}
   const u = new SpeechSynthesisUtterance('আমি কাইরা। আপনি কি আমার কথা শুনতে পাচ্ছেন?');
-  u.lang = bnVoice ? bnVoice.lang : 'bn-IN'; if (bnVoice) u.voice = bnVoice; u.rate = 0.85; u.volume = 1;
+  u.lang = bnVoice ? bnVoice.lang : 'bn-IN'; if (bnVoice) u.voice = bnVoice; u.rate = vRate; u.volume = 1;
   u.onstart = () => { started = true; box.textContent = base + ' | ফোন বলা শুরু করেছে। শব্দ না এলে সাইলেন্ট সুইচ বন্ধ করুন আর ভলিউম বাড়ান।'; };
   u.onerror = e => { box.textContent = base + ' | ভয়েস ত্রুটি: ' + (e.error || 'অজানা') + '। Safari বন্ধ করে আবার খুলুন।'; };
   setTimeout(() => { try { speechSynthesis.resume(); speechSynthesis.speak(u); } catch (e) {} }, 150);
@@ -1315,6 +1329,10 @@ async function appCmd(raw) {
   return false;
 }
 { const _run2 = run; run = function (raw) { if (!pending && sess && myApps.length) { const t = normDigits(raw); appCmd(t).then(h => { if (!h) _run2(raw); }); return; } return _run2(raw); }; }
+
+$('vcV').onchange = e => { vName = e.target.value; store.set('vname', vName); pickVoice(); };
+$('vcR').onchange = e => { vRate = Number(e.target.value) || 0.85; store.set('vrate', vRate); };
+fillVoiceUI();
 
 /* ---------- start ---------- */
 renderStatic();
