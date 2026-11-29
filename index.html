@@ -320,7 +320,41 @@ const setStatus = t => $('st').textContent = t || '';
 let talking = false;
 let bnVoice = null;
 let vRate = Number(store.get('vrate', 0.85)) || 0.85, vName = store.get('vname', '');
-const prepSpeech = t => toBn(String(t || '')).replace(/https?:\/\/\S+/g, ' ').replace(/[\u{1F000}-\u{1FFFF}\u{2600}-\u{27BF}\uFE0F]/gu, ' ').replace(/[*_#`>~|\[\]{}()"]/g, ' ').replace(/৳/g, '').replace(/\s*[·—\n]+\s*/g, '। ').replace(/\s{2,}/g, ' ').trim();
+const prepSpeech = t => spellNums(toBn(String(t || ''))).replace(/https?:\/\/\S+/g, ' ').replace(/[\u{1F000}-\u{1FFFF}\u{2600}-\u{27BF}\uFE0F]/gu, ' ').replace(/[*_#`>~|\[\]{}()"]/g, ' ').replace(/৳/g, '').replace(/\s*[·—\n]+\s*/g, '। ').replace(/\s{2,}/g, ' ').trim();
+
+/* ---------- শুদ্ধ উচ্চারণ: সংখ্যা কথায়, বাংলা-ইংরেজি আলাদা ভয়েসে ---------- */
+const BNW = 'শূন্য এক দুই তিন চার পাঁচ ছয় সাত আট নয় দশ এগারো বারো তেরো চৌদ্দ পনেরো ষোলো সতেরো আঠারো উনিশ বিশ একুশ বাইশ তেইশ চব্বিশ পঁচিশ ছাব্বিশ সাতাশ আটাশ ঊনত্রিশ ত্রিশ একত্রিশ বত্রিশ তেত্রিশ চৌত্রিশ পঁয়ত্রিশ ছত্রিশ সাঁইত্রিশ আটত্রিশ ঊনচল্লিশ চল্লিশ একচল্লিশ বিয়াল্লিশ তেতাল্লিশ চুয়াল্লিশ পঁয়তাল্লিশ ছেচল্লিশ সাতচল্লিশ আটচল্লিশ ঊনপঞ্চাশ পঞ্চাশ একান্ন বায়ান্ন তিপ্পান্ন চুয়ান্ন পঞ্চান্ন ছাপ্পান্ন সাতান্ন আটান্ন ঊনষাট ষাট একষট্টি বাষট্টি তেষট্টি চৌষট্টি পঁয়ষট্টি ছেষট্টি সাতষট্টি আটষট্টি ঊনসত্তর সত্তর একাত্তর বাহাত্তর তিয়াত্তর চুয়াত্তর পঁচাত্তর ছিয়াত্তর সাতাত্তর আটাত্তর ঊনআশি আশি একাশি বিরাশি তিরাশি চুরাশি পঁচাশি ছিয়াশি সাতাশি আটাশি ঊননব্বই নব্বই একানব্বই বিরানব্বই তিরানব্বই চুরানব্বই পঁচানব্বই ছিয়ানব্বই সাতানব্বই আটানব্বই নিরানব্বই'.split(' ');
+const bnDig = t => t.replace(/[০-৯]/g, d => '০১২৩৪৫৬৭৮৯'.indexOf(d));
+function intWords(n) {
+  if (n < 100) return BNW[n];
+  const p = [], cr = Math.floor(n / 1e7), lk = Math.floor(n % 1e7 / 1e5), hz = Math.floor(n % 1e5 / 1e3), sh = Math.floor(n % 1e3 / 100), r = n % 100;
+  if (cr) p.push(intWords(cr) + ' কোটি'); if (lk) p.push(BNW[lk] + ' লাখ'); if (hz) p.push(BNW[hz] + ' হাজার');
+  if (sh) p.push(BNW[sh] + 'শো'); if (r) p.push(BNW[r]);
+  return p.join(' ');
+}
+function spellNums(t) {
+  return t.replace(/([০-৯]),(?=[০-৯])/g, '$1')
+    .replace(/([০-৯]{1,2}):([০-৯]{2})/g, (m, h, mi) => { const H = +bnDig(h), M = +bnDig(mi); return BNW[H % 100] + 'টা' + (M ? ' ' + BNW[M] + ' মিনিট' : ''); })
+    .replace(/[০-৯]+(?:\.[০-৯]+)?/g, m => {
+      const a = bnDig(m);
+      if (a.indexOf('.') >= 0) { const q = a.split('.'); return intWords(+q[0]) + ' দশমিক ' + q[1].split('').map(d => BNW[+d]).join(' '); }
+      if (a.length > 9 || (a.length > 1 && a[0] === '0')) return a.split('').map(d => BNW[+d]).join(' ');
+      return intWords(+a);
+    })
+    .replace(/\s*%/g, ' শতাংশ');
+}
+let enVoice = null;
+function pickEn() { const vs = speechSynthesis.getVoices().filter(v => /^en/i.test(v.lang)); enVoice = vs.find(v => /premium|enhanced|neural|natural|google/i.test(v.name) && /en-(IN|US|GB)/i.test(v.lang)) || vs.find(v => /en-IN/i.test(v.lang)) || vs.find(v => /en-US/i.test(v.lang)) || vs[0] || null; }
+if ('speechSynthesis' in window) { pickEn(); const o = speechSynthesis.onvoiceschanged; speechSynthesis.onvoiceschanged = () => { if (o) o(); pickEn(); }; }
+function mkUtts(spoken) {
+  const parts = spoken.split(/([A-Za-z][A-Za-z0-9'’&.\-]*(?:\s+[A-Za-z][A-Za-z0-9'’&.\-]*)*)/).filter(x => x && x.trim());
+  return parts.map(p => {
+    p = p.trim(); const u = new SpeechSynthesisUtterance(p);
+    if (/^[A-Za-z]/.test(p)) { u.lang = enVoice ? enVoice.lang : 'en-US'; if (enVoice) u.voice = enVoice; u.rate = Math.min(1, vRate + .05); }
+    else { u.lang = bnVoice ? bnVoice.lang : 'bn-IN'; if (bnVoice) u.voice = bnVoice; u.rate = vRate; }
+    u.pitch = 1; u.volume = 1; return u;
+  });
+}
 function fillVoiceUI() {
   try {
     const sv = $('vcV'), sr = $('vcR'); if (!sv || !sr) return;
@@ -344,12 +378,10 @@ function speakBrowser(text) { if (muteVoice()) return;
     speechSynthesis.cancel();
     // ছোট বিরতি দিয়ে ধীরে, মানুষের মতো বলার জন্য
     const spoken = prepSpeech(text).replace(/([,।!?])\s*/g, '$1 ');
-    const u = new SpeechSynthesisUtterance(spoken);
-    u.lang = bnVoice ? bnVoice.lang : 'bn-IN'; if (bnVoice) u.voice = bnVoice;
-    u.rate = vRate; u.pitch = 1; u.volume = 1;
-    u.onstart = () => { talking = true; mood('speak', L('বলছি', 'Speaking')); };
-    u.onend = u.onerror = () => { talking = false; armedUntil = Date.now() + 10000; mood('', L('শান্ত', 'Calm')); if (afterSpeech()) return; if (wakeOn) listen('wake'); };
-    setTimeout(() => { try { speechSynthesis.resume(); speechSynthesis.speak(u); } catch (e) { talking = false; } }, 150);
+    const us = mkUtts(spoken); if (!us.length) { talking = false; return; }
+    us[0].onstart = () => { talking = true; mood('speak', L('বলছি', 'Speaking')); };
+    us[us.length - 1].onend = us[us.length - 1].onerror = () => { talking = false; armedUntil = Date.now() + 10000; mood('', L('শান্ত', 'Calm')); if (afterSpeech()) return; if (wakeOn) listen('wake'); };
+    setTimeout(() => { try { speechSynthesis.resume(); us.forEach(u => speechSynthesis.speak(u)); } catch (e) { talking = false; } }, 150);
   } catch (e) { talking = false; }
 }
 function say(text, action, m) {
@@ -557,13 +589,8 @@ function speakPartBrowser(text) { if (muteVoice()) return;
   if (!spoken || !('speechSynthesis' in window)) return;
   try {
     if (!talking) { stopRec(); talking = true; mood('speak', 'বলছি'); }
-    const u = new SpeechSynthesisUtterance(spoken);
-    u.lang = bnVoice ? bnVoice.lang : 'bn-IN'; if (bnVoice) u.voice = bnVoice;
-    u.rate = vRate; u.pitch = 1;
-    spkPending++;
-    u.onend = u.onerror = () => { spkPending--; speechIdle(); };
     try { speechSynthesis.resume(); } catch (e) {}
-    speechSynthesis.speak(u);
+    mkUtts(spoken).forEach(u => { spkPending++; u.onend = u.onerror = () => { spkPending--; speechIdle(); }; speechSynthesis.speak(u); });
   } catch (e) {}
 }
 async function streamAI(text, onText) {
@@ -770,7 +797,7 @@ async function srvChat(text, onText) {
 
 /* ---------- direct AI (Gemini / Claude / ChatGPT) ---------- */
 const DEF = { gemini: 'gemini-3.5-flash', claude: 'claude-sonnet-5-5', openai: 'gpt-5.5' };
-const KSYS = `You are Kaira, a smart, warm personal AI assistant created by Imran sir. You answer any question as well as the best AI assistants (ChatGPT, Gemini, Claude): general knowledge, explanations, math, coding, writing, translation, business advice, planning, learning, ideas, decisions, and careful general information on health, law and money. Think carefully and give correct, useful, complete answers.
+const KSYS = `SPEECH STYLE: when you reply in Bengali, use correct standard Bengali (শুদ্ধ চলিত ভাষা) with correct spelling and short, clear sentences; no emojis or markdown symbols. Your answers are read aloud.\n\nYou are Kaira, a smart, warm personal AI assistant created by Imran sir. You answer any question as well as the best AI assistants (ChatGPT, Gemini, Claude): general knowledge, explanations, math, coding, writing, translation, business advice, planning, learning, ideas, decisions, and careful general information on health, law and money. Think carefully and give correct, useful, complete answers.
 
 UNDERSTANDING: The user types or speaks Bengali script, Banglish (Bengali in English letters, for example "ami ja posno kor seta tumi bujhte paro"), English, or a mix, often with spelling mistakes, missing words, slang or speech-recognition errors. Always infer the intended meaning and answer the real question. Never point out typos and never ask them to rephrase, unless the request is truly ambiguous; then ask ONE short question.
 
