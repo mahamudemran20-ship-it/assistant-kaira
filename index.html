@@ -85,13 +85,6 @@ body.kon h1{color:#ffc0dc;text-shadow:0 1px 8px rgba(0,0,0,.7)}
 }
 .pend{padding:0 14px;font-size:12px;color:var(--mu)}.pend:empty{display:none}.pend b{color:var(--ac);cursor:pointer}
 .m video,.m img{display:block;width:100%;max-height:260px;object-fit:contain;border-radius:10px;margin-top:6px;background:#000}
-
-/* fixes: status text clipping + cramped input bar */
-.st{max-height:5.6em;overflow-y:auto;line-height:1.35;scrollbar-width:none}.st::-webkit-scrollbar{display:none}
-.bar{gap:6px;padding:6px 10px 12px}
-.bar .send{width:38px;height:38px;font-size:16px}
-.bar .mic{width:48px;height:48px;font-size:21px}
-.bar input{flex:1 1 0;min-width:110px;padding:10px 12px}
 </style></head>
 <body id="app">
 <div id="kaira"><canvas id="kbg" width="220" height="195"></canvas><canvas id="kc" width="878" height="780"></canvas></div>
@@ -154,9 +147,7 @@ body.kon h1{color:#ffc0dc;text-shadow:0 1px 8px rgba(0,0,0,.7)}
 <div class="row"><input id="aiK" type="password" placeholder="API key" autocomplete="off"></div>
 <div class="row"><input id="aiM" placeholder="মডেলের নাম"><button class="send" id="aiS">✓</button></div>
 <div class="row"><button class="sm" id="aiT">পরীক্ষা করুন</button></div><div class="note" id="aiR">key শুধু এই ডিভাইসের ব্রাউজারে থাকে, ক্লাউডে সিঙ্ক হয় না। অন্যের ডিভাইসে key দেবেন না, আর খরচের সীমা দেওয়া key ব্যবহার করুন।</div></div>
-<h3>ভয়েস</h3><div class="note" id="vcSt"></div><div class="row"><select id="vcP"><option value="auto">ক্লাউড ভয়েস: অটো</option><option value="openai">ChatGPT (OpenAI) ভয়েস</option><option value="gemini">Gemini ভয়েস</option></select></div>
-<div class="row"><input id="vcK" type="password" placeholder="ভয়েসের API key (ঐচ্ছিক)" autocomplete="off"></div>
-<div class="row"><select id="vcV"></select></div>
+<h3>ভয়েস</h3><div class="note" id="vcSt"></div><div class="row"><select id="vcV"></select></div>
 <div class="row"><select id="vcR"><option value="0.7">খুব ধীর</option><option value="0.85">ধীর ও পরিষ্কার</option><option value="1">স্বাভাবিক</option><option value="1.15">দ্রুত</option></select><button class="sm" id="vcT">ভয়েস পরীক্ষা করুন</button></div>
 <audio id="vcP" controls playsinline style="width:100%;margin:6px 0"></audio>
 <h3>সংযোগ</h3>
@@ -615,12 +606,6 @@ async function streamAI(text, onText) {
     };
     const r = await sbReq('/functions/v1/dynamic-processor', { method: 'POST', body: JSON.stringify({ text, ctx, history: chat.slice(-6) }) });
     if (r.status === 401) { forceLogin('সেশন শেষ। আবার লগইন করুন।'); return null; }
-    if (r.status === 404 || r.status === 503) {
-      const mk = 'AI এখনো সংযুক্ত নয়। "আরও" ট্যাবে Gemini, ChatGPT বা Claude বেছে API key দিয়ে ✓ চাপুন, তারপর আবার বলুন।';
-      onText(mk);
-      try { const b = document.querySelector('.tabs button[data-p="more"]'); if (b) { b.click(); setTimeout(() => { const k = $('aiP'); if (k) k.focus(); }, 300); } } catch (e) {}
-      return mk;
-    }
     if (r.status === 503) { const m503 = 'AI এখনো চালু হয়নি। Supabase-এ ANTHROPIC_API_KEY বা OPENAI_API_KEY বসাতে হবে।'; onText(m503); return m503; }
     // আমাদের ফাংশন JSON ফেরত দেয় ({reply, actions}); সেটাও গ্রহণ করি
     if (r.ok && /json/i.test(r.headers.get('content-type') || '')) {
@@ -1030,43 +1015,9 @@ function stopCloud() {
   if (curRes) { const r = curRes; curRes = null; r(null); }
   spkPending = 0;
 }
-const TTS_MODELS = ['gemini-2.5-flash-preview-tts', 'gemini-3.1-flash-tts-preview', 'gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'];
-async function ttsGemini(text, key) {
-  let last = { ok: false, status: 0, j: { error: 'tts' } };
-  for (const m of TTS_MODELS) {
-    try {
-      const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + m + ':generateContent', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-        body: JSON.stringify({ contents: [{ parts: [{ text: 'Say this in clear, standard Bengali with correct pronunciation, calmly and at a steady pace: ' + text }] }], generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Kore' } } } } }) });
-      const j = await r.json().catch(() => ({}));
-      const a = j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts[0].inlineData;
-      if (r.ok && a) return { ok: true, status: 200, j: { audio: a.data, rate: 24000 } };
-      last = { ok: false, status: r.status, j: { error: (j.error && j.error.message) || 'tts' } };
-      if (r.status === 429 || r.status === 401 || r.status === 403) break;
-    } catch (e) { return { ok: false, status: 0, j: { error: 'সংযোগ হয়নি' } }; }
-  }
-  return last;
-}
-async function ttsOpenAI(text, key) {
-  try {
-    const r = await fetch('https://api.openai.com/v1/audio/speech', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
-      body: JSON.stringify({ model: 'gpt-4o-mini-tts', voice: 'coral', input: text, instructions: 'Speak in clear, standard Bengali with correct pronunciation. Warm, natural and calm, at a steady pace.', response_format: 'pcm' }) });
-    if (!r.ok) { const j = await r.json().catch(() => ({})); return { ok: false, status: r.status, j: { error: (j.error && j.error.message) || 'tts' } }; }
-    const u = new Uint8Array(await r.arrayBuffer()); let bin = '';
-    for (let i = 0; i < u.length; i += 0x8000) bin += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
-    return { ok: true, status: 200, j: { audio: btoa(bin), rate: 24000 } };
-  } catch (e) { return { ok: false, status: 0, j: { error: 'সংযোগ হয়নি' } }; }
-}
-async function ttsFetch(text) {
-  const cfg = store.get('ai', null), prov = store.get('vprov', 'auto'), vk = String(store.get('vkey', '') || '').trim();
-  const own = p => (cfg && cfg.key && cfg.p === p) ? cfg.key : '';
-  if (prov === 'openai') { const k = vk || own('openai'); if (k) return ttsOpenAI(text, k); }
-  else if (prov === 'gemini') { const k = vk || own('gemini'); if (k) return ttsGemini(text, k); }
-  else { if (own('gemini')) return ttsGemini(text, own('gemini')); if (own('openai')) return ttsOpenAI(text, own('openai')); }
-  return callFn({ tts: text });
-}
 async function playCloud(text) {
-  const r = await ttsFetch(String(text).slice(0, 500));
-  if (!r.ok || !r.j.audio) { lastTtsErr = r.status === 404 ? 'সার্ভার ফাংশন নেই, "আরও" ট্যাবে Gemini key দিন' : shortErr((r.j && r.j.error) || ('কোড ' + r.status)); return false; }
+  const r = await callFn({ tts: String(text).slice(0, 500) });
+  if (!r.ok || !r.j.audio) { lastTtsErr = shortErr((r.j && r.j.error) || ('কোড ' + r.status)); return false; }
   const bin = atob(r.j.audio), n = bin.length, pcm = new Uint8Array(n);
   for (let i = 0; i < n; i++) pcm[i] = bin.charCodeAt(i);
   const rate = r.j.rate || 24000, h = new DataView(new ArrayBuffer(44));
@@ -1408,9 +1359,6 @@ async function appCmd(raw) {
 
 $('vcV').onchange = e => { vName = e.target.value; store.set('vname', vName); pickVoice(); };
 $('vcR').onchange = e => { vRate = Number(e.target.value) || 0.85; store.set('vrate', vRate); };
-$('vcP').value = store.get('vprov', 'auto'); $('vcK').value = store.get('vkey', '') || '';
-$('vcP').onchange = e => { store.set('vprov', e.target.value); ttsOK = true; };
-$('vcK').onchange = e => { store.set('vkey', e.target.value.trim()); ttsOK = true; };
 fillVoiceUI();
 
 /* ---------- start ---------- */
@@ -1473,350 +1421,5 @@ body.classList.add('kon');
 document.querySelectorAll('.tabs button').forEach(function(x){x.addEventListener('click',function(){body.classList.toggle('kon',x.dataset.p==='talk');});});
 window.Kaira={show:function(n){queue=CL[n]?CL[n].slice():[];qUntil=0;}};
 })();
-</script>
-<script>
-/* Kaira Voice — index.js (সংস্করণ ১)
-   যেকোনো পেজে কাইরাকে বাংলায়, ধীরে, কথা বলার ক্ষমতা দেয়। iPhone ও ল্যাপটপে চলে।
-
-   ব্যবহার: পেজের </body>-এর ঠিক আগে এক লাইন বসান:
-       (script tag)
-
-   কাজ: পেজ যখন speechSynthesis.speak(...) ডাকে, এই ফাইল সেটা ধরে নিজের ক্লাউড কণ্ঠে বাজায়।
-   কণ্ঠের ক্রম: Gemini → OpenAI → Google ফ্রি কণ্ঠ → ফোনের নিজের কণ্ঠ।
-   key দিতে: পেজের নিচের বাঁ দিকের 🔊 বোতাম চাপুন। key শুধু এই ডিভাইসের ব্রাউজারে থাকে।
-*/
-(function () {
-  'use strict';
-  if (window.KairaVoice) return;
-
-  /* ---------- সেটিংস ---------- */
-  var LSK = 'kaira_voice_cfg';
-  var cfg = loadCfg();
-  function loadCfg() {
-    var d = { gemini: '', openai: '', engine: 'auto', rate: 0.95, on: true, phone: false };
-    try {
-      var j = JSON.parse(localStorage.getItem(LSK) || 'null');
-      if (j) for (var k in j) d[k] = j[k];
-      var old = JSON.parse(localStorage.getItem('kaira_ttsKey') || 'null');
-      if (!d.gemini && old) d.gemini = old;
-    } catch (e) {}
-    return d;
-  }
-  function saveCfg() {
-    try {
-      localStorage.setItem(LSK, JSON.stringify(cfg));
-      localStorage.setItem('kaira_ttsKey', JSON.stringify(cfg.gemini || ''));
-    } catch (e) {}
-  }
-
-  /* ---------- অডিও (একটাই element; প্রথম ট্যাপে আনলক — iPhone-এর জন্য জরুরি) ---------- */
-  var A = new Audio();
-  A.preload = 'auto';
-  A.setAttribute('playsinline', '');
-  var SILENT = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
-  var unlocked = false, playingNow = false, stopCurrent = null;
-  function unlock() {
-    if (unlocked || playingNow) return Promise.resolve();
-    try {
-      A.src = SILENT;
-      var p = A.play();
-      if (p && p.then) return p.then(function () { unlocked = true; A.pause(); }).catch(function () {});
-    } catch (e) {}
-    return Promise.resolve();
-  }
-  ['pointerdown', 'touchend', 'click'].forEach(function (ev) {
-    document.addEventListener(ev, unlock, { passive: true });
-  });
-
-  /* ---------- কণ্ঠের উৎস ---------- */
-  var cool = { gemini: 0, openai: 0 };
-
-  function pcmToWavUrl(b64) {
-    var bin = atob(b64), n = bin.length, buf = new ArrayBuffer(44 + n), v = new DataView(buf);
-    function w(o, t) { for (var i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); }
-    w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true);
-    v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 24000, true); v.setUint32(28, 48000, true);
-    v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n, true);
-    var u8 = new Uint8Array(buf, 44);
-    for (var i = 0; i < n; i++) u8[i] = bin.charCodeAt(i);
-    return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
-  }
-
-  async function gemini(text) {
-    if (!cfg.gemini) throw new Error('Gemini key নেই');
-    if (Date.now() < cool.gemini) throw new Error('Gemini-র সীমা শেষ, একটু পরে');
-    var models = ['gemini-3.1-flash-tts-preview', 'gemini-2.5-flash-preview-tts'], err = 'Gemini ব্যর্থ';
-    for (var i = 0; i < models.length; i++) {
-      try {
-        var r = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + models[i] + ':generateContent', {
-          method: 'POST',
-          headers: { 'x-goog-api-key': cfg.gemini, 'content-type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: 'Say slowly, warmly and clearly in natural spoken Bangla: ' + text }] }],
-            generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Aoede' } } } }
-          })
-        });
-        if (r.ok) {
-          var j = await r.json();
-          var parts = (j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || [];
-          var part = parts.find(function (p) { return p.inlineData && p.inlineData.data; });
-          if (!part) { err = 'Gemini-র উত্তরে অডিও নেই'; break; }
-          return [pcmToWavUrl(part.inlineData.data)];
-        }
-        err = 'Gemini HTTP ' + r.status + ' [' + models[i] + ']' + (r.status === 400 || r.status === 403 ? ' (key বা মডেল ঠিক নয়)' : '');
-        if (r.status === 429) { cool.gemini = Date.now() + 60000; err = 'Gemini-র সীমা শেষ (HTTP 429)'; break; }
-        if (r.status !== 400 && r.status !== 404) break;
-      } catch (e) { err = 'Gemini-তে সংযোগ হয়নি'; break; }
-    }
-    throw new Error(err);
-  }
-
-  async function openai(text) {
-    if (!cfg.openai) throw new Error('OpenAI key নেই');
-    if (Date.now() < cool.openai) throw new Error('OpenAI-র সীমা শেষ, একটু পরে');
-    var models = ['gpt-4o-mini-tts', 'tts-1'], err = 'OpenAI ব্যর্থ';
-    for (var i = 0; i < models.length; i++) {
-      try {
-        var body = { model: models[i], input: text, voice: 'coral', response_format: 'mp3' };
-        if (models[i] === 'gpt-4o-mini-tts') body.instructions = 'Speak slowly, warmly and clearly in natural Bangla (Bengali), like a kind human.';
-        else body.speed = 0.9;
-        var r = await fetch('https://api.openai.com/v1/audio/speech', {
-          method: 'POST',
-          headers: { Authorization: 'Bearer ' + cfg.openai, 'content-type': 'application/json' },
-          body: JSON.stringify(body)
-        });
-        if (r.ok) {
-          var b = await r.blob();
-          return [URL.createObjectURL(new Blob([b], { type: 'audio/mpeg' }))];
-        }
-        err = 'OpenAI HTTP ' + r.status + ' [' + models[i] + ']' + (r.status === 401 ? ' (key ঠিক নয়)' : r.status === 402 || r.status === 429 ? ' (ব্যালেন্স বা সীমা)' : '');
-        if (r.status === 429) { cool.openai = Date.now() + 60000; break; }
-        if (r.status !== 400 && r.status !== 404) break;
-      } catch (e) { err = 'OpenAI-তে সংযোগ হয়নি'; break; }
-    }
-    throw new Error(err);
-  }
-
-  /* Google ফ্রি কণ্ঠ — অনানুষ্ঠানিক পথ, যেকোনো সময় বন্ধ হতে পারে */
-  function googleUrls(text) {
-    var segs = text.match(/[^।!?,\n]+[।!?,\n]*/g) || [text], parts = [], cur = '';
-    function push(x) { if (x.trim()) parts.push(x.trim()); }
-    segs.forEach(function (seg) {
-      while (seg.length > 170) {
-        var k = seg.lastIndexOf(' ', 170), cut = k > 40 ? k : 170;
-        if (cur) { push(cur); cur = ''; }
-        push(seg.slice(0, cut)); seg = seg.slice(cut);
-      }
-      if ((cur + seg).length > 170 && cur) { push(cur); cur = seg; } else cur += seg;
-    });
-    push(cur);
-    return parts.map(function (p) {
-      return 'https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=bn&q=' + encodeURIComponent(p);
-    });
-  }
-
-  function order() {
-    var base = ['gemini', 'openai', 'google'], out = [];
-    if (cfg.engine && cfg.engine !== 'auto' && base.indexOf(cfg.engine) >= 0) out.push(cfg.engine);
-    base.forEach(function (e) {
-      if (out.indexOf(e) >= 0) return;
-      if (e === 'gemini' && !cfg.gemini) return;
-      if (e === 'openai' && !cfg.openai) return;
-      out.push(e);
-    });
-    return out;
-  }
-
-  /* ---------- বাজানো ---------- */
-  function playOne(url, onPlaying) {
-    return new Promise(function (res) {
-      var done = false, t;
-      function fin(ok, why) {
-        if (done) return; done = true; clearTimeout(t);
-        A.onended = A.onerror = A.onplaying = null; playingNow = false; stopCurrent = null;
-        if (url.indexOf('blob:') === 0) { try { URL.revokeObjectURL(url); } catch (e) {} }
-        res({ ok: ok, why: why });
-      }
-      t = setTimeout(function () { try { A.pause(); } catch (e) {} fin(false, 'সময় শেষ'); }, 90000);
-      playingNow = true;
-      stopCurrent = function () { try { A.pause(); } catch (e) {} fin(true, 'থামানো হয়েছে'); };
-      A.onplaying = function () { A.playbackRate = cfg.rate || 0.95; if (onPlaying) onPlaying(); };
-      A.onended = function () { fin(true); };
-      A.onerror = function () { fin(false, 'অডিও লোড হয়নি'); };
-      A.src = url; A.playbackRate = cfg.rate || 0.95;
-      var p = A.play();
-      if (p && p.catch) p.catch(function (e) { fin(false, 'চালানো যায়নি: ' + (e && e.name)); });
-    });
-  }
-
-  /* ---------- speechSynthesis ধরা ---------- */
-  var synth = window.speechSynthesis || null;
-  var origSpeak = synth ? synth.speak.bind(synth) : function (u) { fire(u, 'error', 'not-supported'); };
-  var origCancel = synth ? synth.cancel.bind(synth) : function () {};
-  var queue = [], running = false, gen = 0, busy = false;
-  var last = { via: '', errs: [] };
-
-  function fire(u, type, err) {
-    try {
-      var ev = new Event(type);
-      Object.defineProperty(ev, 'utterance', { value: u });
-      if (err) Object.defineProperty(ev, 'error', { value: err });
-      u.dispatchEvent(ev);
-    } catch (e) {}
-  }
-  function clean(t) {
-    return String(t || '')
-      .replace(/https?:\/\/\S+/g, ' ')
-      .replace(/[*#_`~>|\[\]{}]/g, ' ')
-      .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, ' ')
-      .replace(/৳/g, ' ')
-      .replace(/\d/g, function (d) { return '০১২৩৪৫৬৭৮৯'[d]; })
-      .replace(/\s+/g, ' ').trim().slice(0, 900);
-  }
-  function nativeSpeak(u) {
-    return new Promise(function (res) {
-      var done = false, started = false;
-      function f() { if (!done) { done = true; res(); } }
-      u.addEventListener('start', function () { started = true; });
-      u.addEventListener('end', f); u.addEventListener('error', f);
-      try { origSpeak(u); } catch (e) { return f(); }
-      setTimeout(function () { if (!started) { try { origCancel(); } catch (e) {} f(); } }, 6000);
-      setTimeout(f, 60000);
-    });
-  }
-
-  async function runQueue() {
-    if (running) return;
-    running = true; busy = true;
-    while (queue.length) {
-      var job = queue.shift(), myGen = gen, u = job.u, text = clean(job.text);
-      if (!text) { fire(u, 'start'); fire(u, 'end'); continue; }
-      var started = false, ok = false, errs = [], via = '';
-      var onPlaying = function () { if (!started) { started = true; fire(u, 'start'); } };
-      var eng = order();
-      for (var i = 0; i < eng.length && myGen === gen; i++) {
-        try {
-          var urls = eng[i] === 'google' ? googleUrls(text) : eng[i] === 'gemini' ? await gemini(text) : await openai(text);
-          if (myGen !== gen) break;
-          var good = true;
-          for (var k = 0; k < urls.length; k++) {
-            var r = await playOne(urls[k], onPlaying);
-            if (myGen !== gen) break;
-            if (!r.ok) { good = false; errs.push(eng[i] + ': ' + r.why); break; }
-          }
-          if (myGen !== gen) break;
-          if (good || started) { ok = true; via = eng[i]; break; }
-        } catch (e) { errs.push(String(e && e.message || e)); }
-      }
-      if (myGen !== gen) { fire(u, 'error', 'canceled'); continue; }
-      if (ok) { fire(u, 'end'); }
-      else if (cfg.phone) { via = 'phone'; await nativeSpeak(u); }
-      else { via = 'none'; fire(u, 'error', 'no-cloud-voice'); if (panel) panel.style.display = 'block'; }
-      last = { via: via, errs: errs };
-      showStatus();
-    }
-    running = false; busy = false;
-  }
-
-  function stopAll() {
-    gen++;
-    queue.splice(0).forEach(function (j) { fire(j.u, 'error', 'canceled'); });
-    if (stopCurrent) stopCurrent();
-    try { A.pause(); } catch (e) {}
-  }
-
-  if (synth) {
-    synth.speak = function (u) {
-      if (!cfg.on) return origSpeak(u);
-      queue.push({ u: u, text: u && u.text });
-      runQueue();
-    };
-    synth.cancel = function () { stopAll(); origCancel(); };
-    try {
-      var nativeSpeaking = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(synth), 'speaking');
-      Object.defineProperty(synth, 'speaking', { get: function () { return busy || (nativeSpeaking && nativeSpeaking.get ? nativeSpeaking.get.call(synth) : false); } });
-    } catch (e) {}
-  }
-
-  function speak(text) {
-    var u = typeof SpeechSynthesisUtterance === 'function' ? new SpeechSynthesisUtterance(text) : new EventTarget();
-    u.text = text;
-    return unlock().then(function () {
-      return new Promise(function (res) {
-        u.addEventListener('end', function () { res(true); });
-        u.addEventListener('error', function () { res(false); });
-        if (synth) synth.speak(u); else { queue.push({ u: u, text: text }); runQueue(); }
-      });
-    });
-  }
-
-  /* ---------- ছোট সেটিংস প্যানেল (🔊) ---------- */
-  var statusEl = null;
-  var VIA = { gemini: 'Gemini', openai: 'OpenAI', google: 'Google ফ্রি কণ্ঠ', phone: 'ফোনের নিজের কণ্ঠ', none: 'কোনো ক্লাউড কণ্ঠ চলেনি — Gemini বা OpenAI key দিন' };
-  function showStatus() {
-    if (!statusEl) return;
-    statusEl.textContent = last.via
-      ? 'শেষ কণ্ঠ: ' + (VIA[last.via] || last.via) + (last.errs.length ? '\nসমস্যা: ' + last.errs.join(' · ') : '')
-      : 'এখনও কণ্ঠ চালানো হয়নি।';
-  }
-  function h(tag, props, kids) {
-    var e = document.createElement(tag);
-    if (props) for (var k in props) { if (k === 'style') e.style.cssText = props[k]; else e[k] = props[k]; }
-    (kids || []).forEach(function (c) { e.appendChild(typeof c === 'string' ? document.createTextNode(c) : c); });
-    return e;
-  }
-  var panel = null;
-  function buildUI() {
-    var IN = 'width:100%;box-sizing:border-box;margin:4px 0 8px;padding:10px;border-radius:10px;border:1px solid #3b46a8;background:#1b2370;color:#fff;font-size:16px';
-    var BT = 'flex:1;padding:11px;border:0;border-radius:12px;background:#3b46d6;color:#fff;font-size:15px;margin-right:6px';
-    var fab = h('button', { id: 'kv-fab', title: 'কাইরার কণ্ঠ', textContent: '🔊',
-      style: 'position:fixed;left:10px;bottom:calc(env(safe-area-inset-bottom,0px) + 96px);width:44px;height:44px;border-radius:50%;border:0;background:#1b2370;color:#fff;font-size:20px;opacity:.85;z-index:2147483647' });
-    var kG = h('input', { type: 'password', placeholder: cfg.gemini ? 'Gemini key সংরক্ষিত ✓ (বদলাতে নতুন key দিন)' : 'Gemini API key', autocomplete: 'off', autocapitalize: 'off', spellcheck: false, style: IN });
-    var kO = h('input', { type: 'password', placeholder: cfg.openai ? 'OpenAI key সংরক্ষিত ✓ (বদলাতে নতুন key দিন)' : 'OpenAI API key (ঐচ্ছিক)', autocomplete: 'off', autocapitalize: 'off', spellcheck: false, style: IN });
-    var sel = h('select', { style: IN }, [
-      h('option', { value: 'auto', textContent: 'অটো (সেরাটা আগে)' }),
-      h('option', { value: 'gemini', textContent: 'Gemini আগে' }),
-      h('option', { value: 'openai', textContent: 'OpenAI আগে' }),
-      h('option', { value: 'google', textContent: 'Google ফ্রি কণ্ঠ আগে' })
-    ]);
-    sel.value = cfg.engine;
-    statusEl = h('div', { style: 'white-space:pre-wrap;font-size:13px;color:#b9c0ff;margin-top:8px;word-break:break-word' });
-    var bSave = h('button', { textContent: 'সংরক্ষণ', style: BT, onclick: function () {
-      if (kG.value.trim()) cfg.gemini = kG.value.trim();
-      if (kO.value.trim()) cfg.openai = kO.value.trim();
-      cfg.engine = sel.value; saveCfg(); kG.value = kO.value = '';
-      kG.placeholder = cfg.gemini ? 'Gemini key সংরক্ষিত ✓' : 'Gemini API key';
-      kO.placeholder = cfg.openai ? 'OpenAI key সংরক্ষিত ✓' : 'OpenAI API key (ঐচ্ছিক)';
-      statusEl.textContent = 'সংরক্ষিত হয়েছে। এবার "পরীক্ষা" চাপুন।';
-    } });
-    var bTest = h('button', { textContent: 'পরীক্ষা', style: BT, onclick: function () {
-      statusEl.textContent = 'কণ্ঠ আনছি... (২-৫ সেকেন্ড)';
-      stopAll(); unlock().then(function () { return speak('আমি কাইরা। আপনি কি আমার কথা শুনতে পাচ্ছেন?'); }).then(showStatus);
-    } });
-    var bClose = h('button', { textContent: 'বন্ধ', style: BT.replace('#3b46d6', '#444b8f').replace('margin-right:6px', 'margin-right:0'), onclick: function () { panel.style.display = 'none'; } });
-    panel = h('div', { id: 'kv-panel', style: 'display:none;position:fixed;left:10px;right:10px;bottom:calc(env(safe-area-inset-bottom,0px) + 150px);max-height:70vh;overflow:auto;background:#101650;color:#fff;border:1px solid #3b46a8;border-radius:16px;padding:14px;font-family:system-ui,-apple-system,sans-serif;font-size:14px;z-index:2147483647;box-shadow:0 8px 30px rgba(0,0,0,.5)' }, [
-      h('div', { textContent: 'কাইরার কণ্ঠ', style: 'font-weight:700;margin-bottom:6px' }),
-      h('div', { textContent: 'key না দিলেও Google ফ্রি কণ্ঠ চলবে। key দিলে মান ভালো হয়। key শুধু এই ডিভাইসে থাকে।', style: 'font-size:12px;color:#b9c0ff;margin-bottom:8px' }),
-      kG, kO, sel,
-      h('div', { style: 'display:flex' }, [bSave, bTest, bClose]),
-      statusEl
-    ]);
-    fab.onclick = function () { panel.style.display = panel.style.display === 'none' ? 'block' : 'none'; showStatus(); };
-    document.body.appendChild(panel); document.body.appendChild(fab);
-    showStatus();
-  }
-  if (document.body) buildUI(); else document.addEventListener('DOMContentLoaded', buildUI);
-
-  window.KairaVoice = {
-    version: '1.0',
-    speak: speak,
-    stop: stopAll,
-    config: function () { return { engine: cfg.engine, hasGemini: !!cfg.gemini, hasOpenAI: !!cfg.openai, on: cfg.on }; },
-    setKeys: function (o) { if (o && o.gemini) cfg.gemini = o.gemini; if (o && o.openai) cfg.openai = o.openai; saveCfg(); },
-    last: function () { return last; },
-    open: function () { if (panel) { panel.style.display = 'block'; showStatus(); } }
-  };
-})();
-
 </script>
 </body></html>
