@@ -272,8 +272,10 @@ async function askAI(text) {
   } catch (e) { return null; }
 }
 function applyActions(list) {
+  let devSent = false;
   (Array.isArray(list) ? list : []).slice(0, 5).forEach(a => {
     if (!a || typeof a !== 'object') return;
+    if (a.type === 'device' && a.cmd) { if (!devSent) { devSent = true; sendDevice(a); } return; }
     const amt = Number(a.amount), s = v => String(v || '').slice(0, 200);
     if ((a.type === 'sale' || a.type === 'expense') && amt > 0 && amt < 1e9) (a.type === 'sale' ? db.sales : db.expenses).unshift({ id: uid(), amt, note: s(a.note), date: Date.now() });
     else if (a.type === 'contact' && a.name) db.ppl.unshift({ id: uid(), name: s(a.name), phone: s(a.phone) });
@@ -282,6 +284,34 @@ function applyActions(list) {
     else if (a.type === 'learn' && a.topic && a.text) db.facts.unshift({ id: uid(), topic: s(a.topic), text: s(a.text) });
   });
   save(); renderBiz(); renderPeople(); renderExtra();
+}
+
+/* ---------- ল্যাপটপ এজেন্ট: কাইরা কাজ পাঠায়, ল্যাপটপে অনুমতি দিলে তবেই হয় ---------- */
+async function sendDevice(a) {
+  const c = v => String(v || '').slice(0, 4000);
+  const patch = (id, status, result) => sbReq('/rest/v1/kaira_commands?id=eq.' + id, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ status, result: result || null, updated_at: new Date().toISOString() }) }).catch(() => {});
+  try {
+    const r = await sbReq('/rest/v1/kaira_commands', { method: 'POST', headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({ device: 'laptop', action: c(a.cmd).slice(0, 40), args: { arg: c(a.arg), arg2: c(a.arg2) } }) });
+    if (!r.ok) return addMsg('a', L('ল্যাপটপে কাজ পাঠানো যায়নি। Supabase-এ setup_device.sql চালানো হয়েছে কি?', 'Could not send the task to the laptop. Has setup_device.sql been run in Supabase?'));
+    const row = (await r.json())[0]; if (!row) return;
+    const t0 = Date.now();
+    for (;;) {
+      await new Promise(res => setTimeout(res, 2000));
+      const g = await sbReq('/rest/v1/kaira_commands?id=eq.' + row.id + '&select=status,result');
+      if (!g.ok) continue;
+      const cur = (await g.json())[0]; if (!cur) return;
+      if (cur.status === 'done') {
+        const res = String(cur.result || '');
+        if (res.length > 200) { addMsg('a', res); return say(L('কাজ হয়ে গেছে, ফলাফল স্ক্রিনে দিলাম।', 'Done, the result is on screen.'), null, 'happy'); }
+        return say(res || L('কাজ হয়ে গেছে।', 'Done.'), null, 'happy');
+      }
+      if (cur.status === 'error') return say(L('কাজটা হয়নি: ', 'It failed: ') + String(cur.result || ''), null, 'concern');
+      if (cur.status === 'denied') return say(L('আপনি অনুমতি দেননি, তাই করিনি।', 'You did not allow it, so I did not do it.'));
+      if (cur.status === 'pending' && Date.now() - t0 > 15000) { patch(row.id, 'expired', 'agent offline'); return say(L('ল্যাপটপে কাইরা এজেন্ট চালু নেই। ল্যাপটপে এজেন্ট চালু করে আবার বলুন।', 'The Kaira Agent is not running on the laptop. Start it there and ask again.'), null, 'concern'); }
+      if (Date.now() - t0 > 120000) { patch(row.id, 'expired', 'timeout'); return say(L('ল্যাপটপে সময়মতো অনুমতি আসেনি, তাই কাজটা বাতিল করলাম।', 'No approval arrived in time, so I cancelled it.'), null, 'concern'); }
+    }
+  } catch (e) {}
 }
 
 /* ---------- UI helpers ---------- */
@@ -571,7 +601,10 @@ async function streamAI(text, onText) {
       tasks: db.tasks.filter(x => !x.done).slice(0, 20).map(x => x.text), notes: db.notes.slice(0, 10).map(n => n.text),
       sales_total: sum(db.sales), expense_total: sum(db.expenses), today: new Date().toISOString().slice(0, 10)
     };
-    const r = await sbReq('/functions/v1/dynamic-handler', { method: 'POST', body: JSON.stringify({ text, ctx, history: chat.slice(-6) }) });
+    const r = await Promise.race([
+      sbReq('/functions/v1/dynamic-handler', { method: 'POST', body: JSON.stringify({ text, ctx, history: chat.slice(-6) }) }),
+      new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 40000))
+    ]);
     if (r.status === 401) { forceLogin('সেশন শেষ। আবার লগইন করুন।'); return null; }
     if (r.status === 503) { const m503 = 'AI এখনো চালু হয়নি। Supabase-এ ANTHROPIC_API_KEY বা OPENAI_API_KEY বসাতে হবে।'; onText(m503); return m503; }
     // আমাদের ফাংশন JSON ফেরত দেয় ({reply, actions}); সেটাও গ্রহণ করি
@@ -594,7 +627,7 @@ async function streamAI(text, onText) {
       onText(acc);
     }
     return acc;
-  } catch (e) { const em = 'ইন্টারনেট বা সার্ভারের সাথে সংযোগ হয়নি।'; onText(em); return em; }
+  } catch (e) { const em = e && e.message === 'timeout' ? 'উত্তর আসতে অনেক দেরি হচ্ছে। একটু পরে আবার চেষ্টা করুন।' : 'ইন্টারনেট বা সার্ভারের সাথে সংযোগ হয়নি।'; onText(em); return em; }
 }
 const MK = '@@ACTIONS@@';
 function visibleText(acc) {
@@ -998,6 +1031,7 @@ async function playCloud(text) {
   h.setUint16(32, 2, true); h.setUint16(34, 16, true); w(36, 'data'); h.setUint32(40, n, true);
   let peak = 0; const smp = new Int16Array(pcm.buffer, 0, n >> 1);
   for (let i = 0; i < smp.length; i += 8) { const a = Math.abs(smp[i]); if (a > peak) peak = a; }
+  if (peak > 26000) { const g = 24000 / peak; for (let i = 0; i < smp.length; i++) smp[i] = Math.round(smp[i] * g); peak = 24000; }
   lastTtsInfo = ((n / 2) / rate).toFixed(1) + ' সেকেন্ড, শব্দের মাত্রা ' + peak + '/32767';
   if (lastUrl) { try { URL.revokeObjectURL(lastUrl); } catch (e) {} }
   const url = lastUrl = URL.createObjectURL(new Blob([h.buffer, pcm], { type: 'audio/wav' }));
